@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "com.belgindorayaabsen"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.belgindorayaabsen"
         minSdk = 26
@@ -37,7 +37,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
     androidResources { noCompress += "tflite" }
 }
@@ -64,6 +63,7 @@ dependencies {
     implementation("androidx.camera:camera-core:$camerax")
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.concurrent:concurrent-futures-ktx:1.2.0")
     implementation("androidx.camera:camera-view:$camerax")
 
     implementation("com.google.mlkit:face-detection:16.1.7")
