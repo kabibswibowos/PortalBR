@@ -1,6 +1,7 @@
 package com.belgindorayaabsen
 
 import android.util.Size
+import androidx.concurrent.futures.await
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -48,7 +49,7 @@ fun FaceCaptureScreen(
 
     val previewView = remember { PreviewView(ctx) }
     LaunchedEffect(Unit) {
-        val prov = ProcessCameraProvider.awaitInstance(ctx)
+        val prov = ProcessCameraProvider.getInstance(ctx).await()
         provider = prov
         val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
         @Suppress("DEPRECATION")
