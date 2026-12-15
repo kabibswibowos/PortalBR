@@ -46,25 +46,23 @@ fun FaceCaptureScreen(
         onDispose { provider?.unbindAll(); executor.shutdown() }
     }
 
+    val previewView = remember { PreviewView(ctx) }
+    LaunchedEffect(Unit) {
+        val prov = ProcessCameraProvider.awaitInstance(ctx)
+        provider = prov
+        val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+        @Suppress("DEPRECATION")
+        val analysis = ImageAnalysis.Builder()
+            .setTargetResolution(Size(480, 640))
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build().also { it.setAnalyzer(executor, analyzer) }
+        prov.unbindAll()
+        prov.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis)
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
-            val pv = PreviewView(c)
-            val future = ProcessCameraProvider.getInstance(c)
-            future.addListener({
-                val prov: ProcessCameraProvider = future.get()
-                provider = prov
-                val preview = Preview.Builder().build().also { it.setSurfaceProvider(pv.surfaceProvider) }
-                @Suppress("DEPRECATION")
-                val analysis = ImageAnalysis.Builder()
-                    .setTargetResolution(Size(480, 640))
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build().also { it.setAnalyzer(executor, analyzer) }
-                prov.unbindAll()
-                prov.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis)
-            }, ContextCompat.getMainExecutor(c))
-            pv
-        })
+        AndroidView(modifier = Modifier.fillMaxSize(), factory = { previewView })
         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0x99000000)).padding(16.dp)) {
             Text(title, color = Color.White, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(6.dp))
