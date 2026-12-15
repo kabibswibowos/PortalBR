@@ -1,0 +1,6 @@
+{
+  "service_account": "serviceAccount.json",
+  "supabase_url": "https://hxklalphvqoogynlsgks.supabase.co",
+  "supabase_secret_key": "ISI_DENGAN_SECRET_KEY_SUPABASE_(sb_secret_...)",
+  "bucket": "absensi"
+}

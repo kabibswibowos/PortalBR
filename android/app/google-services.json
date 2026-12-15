@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "892028468317",
+    "project_id": "absensi-cc4d3",
+    "storage_bucket": "absensi-cc4d3.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:892028468317:android:c49e1410913da7e28461b4",
+        "android_client_info": {
+          "package_name": "com.belgindorayaabsen"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDUHZWUF4vLfe10YAToq0jU0p8n544vuik"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
