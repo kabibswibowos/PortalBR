@@ -64,6 +64,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.concurrent:concurrent-futures-ktx:1.2.0")
+    implementation("com.google.guava:guava:33.3.1-android")
     implementation("androidx.camera:camera-view:$camerax")
 
     implementation("com.google.mlkit:face-detection:16.1.7")
