@@ -12,7 +12,20 @@
           "package_name": "com.belgindorayaabsen"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "892028468317-ec9rsinl2sbqboh5o59quoph0n4idfjc.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.belgindorayaabsen",
+            "certificate_hash": "4d470223558d8c8d2c77629711472d810a146267"
+          }
+        },
+        {
+          "client_id": "892028468317-c2jg4qdf5ukquoj31dqog6tqf9fdvffo.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyDUHZWUF4vLfe10YAToq0jU0p8n544vuik"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "892028468317-c2jg4qdf5ukquoj31dqog6tqf9fdvffo.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
