@@ -31,9 +31,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.auth
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -119,7 +118,7 @@ private fun AppRoot(activity: Activity) {
     fun androidId() = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: ""
 
     fun signOut() = scope.launch {
-        Firebase.auth.signOut()
+        FirebaseAuth.getInstance().signOut()
         try { CredentialManager.create(ctx).clearCredentialState(ClearCredentialStateRequest()) } catch (_: Exception) { }
         Reminders.clear(ctx); Reminders.setUid(ctx, null)
         screen = Screen.Login
@@ -132,7 +131,7 @@ private fun AppRoot(activity: Activity) {
             val cred = CredentialManager.create(ctx).getCredential(activity, req).credential
             if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val g = GoogleIdTokenCredential.createFrom(cred.data)
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(g.idToken, null)).await()
+                FirebaseAuth.getInstance().signInWithCredential(GoogleAuthProvider.getCredential(g.idToken, null)).await()
                 refresh()
             } else notice = "Jenis kredensial tidak didukung."
         } catch (e: Exception) { notice = "Login Google gagal: ${e.message}" }

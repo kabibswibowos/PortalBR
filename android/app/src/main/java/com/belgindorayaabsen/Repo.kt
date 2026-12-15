@@ -4,9 +4,8 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.Source
-import com.google.firebase.firestore.firestore
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import java.time.LocalDate
@@ -14,8 +13,8 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 object Repo {
-    private val db get() = Firebase.firestore
-    val user get() = Firebase.auth.currentUser
+    private val db get() = FirebaseFirestore.getInstance()
+    val user get() = FirebaseAuth.getInstance().currentUser
 
     suspend fun office(): OfficeConfig = try {
         OfficeConfig.from(db.collection("config").document("office").get().await())
