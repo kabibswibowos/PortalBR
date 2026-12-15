@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.concurrent.Executors
 
@@ -33,7 +34,7 @@ fun FaceCaptureScreen(
     onCancel: () -> Unit
 ) {
     val ctx = LocalContext.current
-    val owner = LocalLifecycleOwner.current
+    val owner: LifecycleOwner = LocalLifecycleOwner.current
     var msg by remember { mutableStateOf("Memulai kamera...") }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val analyzer = remember {
@@ -50,7 +51,7 @@ fun FaceCaptureScreen(
             val pv = PreviewView(c)
             val future = ProcessCameraProvider.getInstance(c)
             future.addListener({
-                val prov = future.get()
+                val prov: ProcessCameraProvider = future.get()
                 provider = prov
                 val preview = Preview.Builder().build().also { it.setSurfaceProvider(pv.surfaceProvider) }
                 @Suppress("DEPRECATION")
