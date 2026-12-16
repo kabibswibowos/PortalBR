@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -42,7 +41,6 @@ import kotlin.math.roundToInt
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { AppRoot(this) } } }
     }
 }
@@ -178,7 +176,7 @@ private fun AppRoot(activity: Activity) {
                         SupabaseStorage.upload("master/${u.uid}.jpg", SupabaseStorage.toJpeg(r.photo))
                         Repo.createEmployee(u.uid, mapOf(
                             "name" to draft.name.trim(), "email" to (u.email ?: ""), "phone" to draft.phone.trim(),
-                            "address" to draft.address.trim(), "birthDate" to draft.birth.trim(),
+                            "address" to draft.address.trim(), "birthDate" to (normBirth(draft.birth) ?: draft.birth.trim()),
                             "position" to "", "status" to "pending", "workStart" to "08:00", "workEnd" to "16:00",
                             "deviceId" to androidId(), "faceEmbedding" to r.embeddings.flatMap { it.toList() },
                             "masterPhoto" to "master/${u.uid}.jpg", "consentAt" to System.currentTimeMillis()
@@ -265,6 +263,19 @@ private fun AppRoot(activity: Activity) {
     notice?.let { AlertDialog(onDismissRequest = { notice = null }, confirmButton = { TextButton({ notice = null }) { Text("OK") } }, text = { Text(it) }) }
 }
 
+/** Terima 17-08-1990, 17/08/1990, atau 1990-08-17; kembalikan yyyy-MM-dd atau null. */
+private fun normBirth(s: String): String? {
+    val t = s.trim().replace('/', '-').replace('.', '-')
+    val a = Regex("""(\d{4})-(\d{1,2})-(\d{1,2})""").matchEntire(t)
+    val b = Regex("""(\d{1,2})-(\d{1,2})-(\d{4})""").matchEntire(t)
+    val (y, m, d) = when {
+        a != null -> a.destructured.let { Triple(it.component1(), it.component2(), it.component3()) }
+        b != null -> b.destructured.let { Triple(it.component3(), it.component2(), it.component1()) }
+        else -> return null
+    }
+    return try { java.time.LocalDate.of(y.toInt(), m.toInt(), d.toInt()).toString() } catch (e: Exception) { null }
+}
+
 private data class Draft(val name: String = "", val phone: String = "", val address: String = "", val birth: String = "", val consent: Boolean = false)
 
 @Composable
@@ -278,19 +289,26 @@ private fun Centered(title: String, body: String, content: @Composable ColumnSco
 
 @Composable
 private fun RegisterForm(d: Draft, set: (Draft) -> Unit, onNext: () -> Unit, onLogout: () -> Unit) {
-    val ok = d.name.isNotBlank() && d.phone.isNotBlank() && d.address.isNotBlank() &&
-        Regex("""\d{4}-\d{2}-\d{2}""").matches(d.birth.trim()) && d.consent
+    val missing = buildList {
+        if (d.name.isBlank()) add("nama lengkap")
+        if (d.phone.isBlank()) add("no. HP")
+        if (d.address.isBlank()) add("alamat")
+        if (normBirth(d.birth) == null) add("tanggal lahir (contoh 17-08-1990)")
+        if (!d.consent) add("centang persetujuan")
+    }
+    val ok = missing.isEmpty()
     Column(Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Pendaftaran Karyawan", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text("Akun: ${Repo.user?.email ?: ""}")
         OutlinedTextField(d.name, { set(d.copy(name = it)) }, label = { Text("Nama lengkap") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(d.phone, { set(d.copy(phone = it)) }, label = { Text("No. HP") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(d.address, { set(d.copy(address = it)) }, label = { Text("Alamat") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(d.birth, { set(d.copy(birth = it)) }, label = { Text("Tanggal lahir (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(d.birth, { set(d.copy(birth = it)) }, label = { Text("Tanggal lahir (mis. 17-08-1990)") }, modifier = Modifier.fillMaxWidth())
         Row(verticalAlignment = Alignment.Top) {
             Checkbox(d.consent, { set(d.copy(consent = it)) })
             Text("Saya menyetujui perusahaan memproses foto dan pola wajah saya untuk keperluan absensi, sesuai kebijakan privasi perusahaan.", Modifier.padding(top = 12.dp))
         }
+        if (!ok) Text("Belum lengkap: ${missing.joinToString(", ")}", color = MaterialTheme.colorScheme.error)
         Button(onNext, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Lanjut: Daftarkan Wajah") }
         OutlinedButton(onLogout, modifier = Modifier.fillMaxWidth()) { Text("Keluar") }
     }
