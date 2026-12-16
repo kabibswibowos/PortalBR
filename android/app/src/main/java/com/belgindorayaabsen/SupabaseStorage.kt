@@ -23,11 +23,13 @@ object SupabaseStorage {
         return ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
     }
 
-    suspend fun upload(path: String, jpeg: ByteArray) = withContext(Dispatchers.IO) {
+    suspend fun upload(path: String, jpeg: ByteArray) = uploadDocument(path, jpeg, "image/jpeg")
+
+    suspend fun uploadDocument(path: String, bytes: ByteArray, contentType: String) = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("${Config.SUPABASE_URL}/storage/v1/object/${Config.BUCKET}/$path")
             .header("apikey", Config.SUPABASE_KEY)
-            .post(jpeg.toRequestBody("image/jpeg".toMediaType()))
+            .post(bytes.toRequestBody(contentType.toMediaType()))
             .build()
         http.newCall(req).execute().use {
             if (!it.isSuccessful) throw IOException("Unggah foto gagal (${it.code}): ${it.body?.string()}")

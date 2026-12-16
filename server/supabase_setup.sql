@@ -11,7 +11,7 @@ drop policy if exists "absensi anon insert" on storage.objects;
 create policy "absensi anon insert"
 on storage.objects for insert to anon
 with check (bucket_id = 'absensi'
-            and (name like 'master/%' or name like 'attendance/%' or name like 'attempts/%'));
+            and (name like 'master/%' or name like 'attendance/%' or name like 'absences/%'));
 
 -- Membaca & menghapus foto dilakukan aplikasi desktop HRD memakai kunci SECRET (service role),
 -- yang melewati RLS. Kunci itu TIDAK boleh dimasukkan ke aplikasi Android.

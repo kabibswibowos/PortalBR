@@ -59,104 +59,83 @@ object Repo {
         } catch (_: Exception) { }
     }
 
-    suspend fun history(uid: String, emp: Employee): List<DayRecord> {
-        val attDocs = db.collection("attendance").whereEqualTo("uid", uid).get().await().documents
-        val leaveDocs = try {
-            db.collection("leaves").whereEqualTo("uid", uid).get().await().documents
-        } catch (_: Exception) { emptyList() }
+    suspend fun submitAbsence(uid: String, emp: Employee, reason: String, certificatePath: String?) {
+        val date = LocalDate.now(Config.ZONE).toString()
+        val id = "${uid}_${date.replace("-", "")}_${System.currentTimeMillis()}"
+        withTimeout(30_000) {
+            db.collection("absences").document(id).set(mapOf(
+                "uid" to uid, "name" to emp.name, "date" to date,
+                "reason" to reason.trim(), "certificate" to certificatePath,
+                "status" to "pending", "ts" to FieldValue.serverTimestamp()
+            )).await()
+        }
+    }
 
-        val byDate = linkedMapOf<String, DayRecord>()
-        for (d in attDocs) {
-            val date = d.getString("date") ?: continue
+    private fun overtimeId(uid: String): String = "${uid}_${LocalDate.now(Config.ZONE).toString().replace("-", "")}"
+
+    suspend fun activeOvertime(uid: String): DocumentSnapshot? {
+        val d = db.collection("overtimes").document(overtimeId(uid)).get().await()
+        return if (d.exists()) d else null
+    }
+
+    suspend fun startOvertime(emp: Employee, reason: String) {
+        require(reason.trim().isNotEmpty()) { "Alasan lembur wajib diisi." }
+        val id = overtimeId(emp.uid)
+        val ref = db.collection("overtimes").document(id)
+        withTimeout(30_000) {
+            db.runTransaction { tx ->
+                val old = tx.get(ref)
+                check(!old.exists() || old.getString("status") != "active") { "Lembur hari ini sudah dimulai." }
+                check(!old.exists() || old.getString("status") != "pending") { "Pengajuan lembur hari ini sudah menunggu persetujuan." }
+                tx.set(ref, mapOf(
+                    "uid" to emp.uid, "name" to emp.name, "position" to emp.position,
+                    "date" to LocalDate.now(Config.ZONE).toString(), "reason" to reason.trim(),
+                    "startAt" to FieldValue.serverTimestamp(), "endAt" to null,
+                    "status" to "active", "durationMinutes" to 0,
+                    "createdAt" to FieldValue.serverTimestamp()
+                ))
+            }.await()
+        }
+    }
+
+    suspend fun finishOvertime(uid: String) {
+        val ref = db.collection("overtimes").document(overtimeId(uid))
+        withTimeout(30_000) {
+            db.runTransaction { tx ->
+                val d = tx.get(ref)
+                check(d.exists() && d.getString("status") == "active") { "Tidak ada sesi lembur aktif." }
+                tx.update(ref, mapOf("endAt" to FieldValue.serverTimestamp(), "status" to "pending"))
+            }.await()
+        }
+    }
+
+    suspend fun overtimeHistory(uid: String): List<OvertimeRecord> {
+        return db.collection("overtimes").whereEqualTo("uid", uid).get().await().documents
+            .map { d ->
+                val start = d.getTimestamp("startAt")
+                val end = d.getTimestamp("endAt")
+                val minutes = if (start != null && end != null) ((end.toDate().time - start.toDate().time) / 60_000L).toInt().coerceAtLeast(0) else 0
+                OvertimeRecord(d.id, d.getString("date") ?: "", start?.let { fmt(it) }, end?.let { fmt(it) },
+                    d.getString("reason") ?: "", d.getString("status") ?: "active", minutes)
+            }.sortedByDescending { it.date }.take(31)
+    }
+
+    suspend fun absenceHistory(uid: String): List<AbsenceRecord> {
+        return db.collection("absences").whereEqualTo("uid", uid).get().await().documents
+            .map { d -> AbsenceRecord(d.getString("date") ?: "", d.getString("reason") ?: "", d.getString("status") ?: "pending") }
+            .sortedByDescending { it.date }.take(31)
+    }
+
+    suspend fun history(uid: String, emp: Employee): List<DayRecord> {
+        val docs = db.collection("attendance").whereEqualTo("uid", uid).get().await().documents
+        return docs.sortedByDescending { it.getString("date") }.take(31).map { d ->
             val inTs = d.getTimestamp("checkIn.ts")
             val outTs = d.getTimestamp("checkOut.ts")
-            byDate[date] = DayRecord(
-                date = date,
-                inTime = inTs?.let { fmt(it) },
-                outTime = outTs?.let { fmt(it) },
-                lateMinutes = inTs?.let { lateMinutes(it, emp.workStart) } ?: 0,
-                status = if (inTs != null) "hadir" else "kosong"
+            DayRecord(
+                d.getString("date") ?: "", inTs?.let { fmt(it) }, outTs?.let { fmt(it) },
+                inTs?.let { lateMinutes(it, emp.workStart) } ?: 0
             )
         }
-        for (d in leaveDocs) {
-            val date = d.getString("date") ?: continue
-            val st = d.getString("status") ?: "pending"
-            val reason = d.getString("reason") ?: "izin"
-            val note = d.getString("note") ?: ""
-            val existing = byDate[date]
-            if (existing == null || existing.inTime == null) {
-                byDate[date] = DayRecord(
-                    date = date,
-                    inTime = null,
-                    outTime = null,
-                    lateMinutes = 0,
-                    status = if (st == "approved") reason else "izin-pending",
-                    leaveReason = note.ifBlank { reason }
-                )
-            }
-        }
-        return byDate.values.sortedByDescending { it.date }.take(45)
-    }
-
-    /** Catat percobaan gagal ke Firestore SAJA — tanpa unggah foto ke Supabase (hemat storage). */
-    suspend fun logAttemptNoPhoto(uid: String, data: Map<String, Any?>) {
-        try {
-            withTimeout(12_000) {
-                db.collection("attempts").add(
-                    data + mapOf(
-                        "uid" to uid,
-                        "ts" to FieldValue.serverTimestamp(),
-                        "photo" to null,
-                        "photoSkipped" to true
-                    )
-                ).await()
-            }
-        } catch (_: Exception) { }
-    }
-
-    suspend fun submitLeave(
-        emp: Employee,
-        date: String,
-        reason: String,
-        note: String,
-        photoPath: String?
-    ): String {
-        val ref = db.collection("leaves").document()
-        val payload = mapOf(
-            "uid" to emp.uid,
-            "name" to emp.name,
-            "email" to emp.email,
-            "position" to emp.position,
-            "phone" to emp.phone,
-            "date" to date,
-            "reason" to reason,
-            "note" to note,
-            "photo" to photoPath,
-            "status" to "pending",
-            "createdAt" to FieldValue.serverTimestamp(),
-            "clientTime" to System.currentTimeMillis()
-        )
-        withTimeout(30_000) { ref.set(payload).await() }
-        return ref.id
-    }
-
-    suspend fun myLeaves(uid: String): List<LeaveRecord> {
-        val docs = try {
-            db.collection("leaves").whereEqualTo("uid", uid).get().await().documents
-        } catch (_: Exception) { return emptyList() }
-        return docs.map { d ->
-            LeaveRecord(
-                id = d.id,
-                uid = d.getString("uid") ?: uid,
-                name = d.getString("name") ?: "",
-                date = d.getString("date") ?: "",
-                reason = d.getString("reason") ?: "",
-                note = d.getString("note") ?: "",
-                photo = d.getString("photo"),
-                status = d.getString("status") ?: "pending",
-                createdAtMs = d.getTimestamp("createdAt")?.toDate()?.time ?: 0L
-            )
-        }.sortedByDescending { it.date }
     }
 
     private val tf = DateTimeFormatter.ofPattern("HH:mm")
@@ -169,54 +148,4 @@ object Repo {
         val diff = java.time.Duration.between(start, at).toMinutes().toInt()
         return if (diff > 0) diff else 0
     }
-
-
-    suspend fun submitOvertime(
-        emp: Employee,
-        date: String,
-        startTime: String,
-        endTime: String,
-        hours: Double,
-        reason: String
-    ): String {
-        val ref = db.collection("overtime").document()
-        val payload = mapOf(
-            "uid" to emp.uid,
-            "name" to emp.name,
-            "email" to emp.email,
-            "position" to emp.position,
-            "phone" to emp.phone,
-            "date" to date,
-            "startTime" to startTime,
-            "endTime" to endTime,
-            "hours" to hours,
-            "reason" to reason,
-            "status" to "pending",
-            "createdAt" to FieldValue.serverTimestamp(),
-            "clientTime" to System.currentTimeMillis()
-        )
-        withTimeout(30_000) { ref.set(payload).await() }
-        return ref.id
-    }
-
-    suspend fun myOvertimes(uid: String): List<OvertimeRecord> {
-        val docs = try {
-            db.collection("overtime").whereEqualTo("uid", uid).get().await().documents
-        } catch (_: Exception) { return emptyList() }
-        return docs.map { d ->
-            OvertimeRecord(
-                id = d.id,
-                uid = d.getString("uid") ?: uid,
-                name = d.getString("name") ?: "",
-                date = d.getString("date") ?: "",
-                startTime = d.getString("startTime") ?: "",
-                endTime = d.getString("endTime") ?: "",
-                hours = (d.getDouble("hours") ?: (d.getLong("hours")?.toDouble()) ?: 0.0),
-                reason = d.getString("reason") ?: "",
-                status = d.getString("status") ?: "pending",
-                createdAtMs = d.getTimestamp("createdAt")?.toDate()?.time ?: 0L
-            )
-        }.sortedByDescending { it.date }
-    }
-
 }

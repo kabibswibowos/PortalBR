@@ -39,6 +39,48 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Pengajuan tidak masuk: hanya karyawan aktif yang dapat membuat pengajuan miliknya.
+    match /absences/{id} {
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() > 0
+        && get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.status == 'active';
+      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Lembur: karyawan hanya dapat memulai dan menyelesaikan sesi miliknya.
+    // Persetujuan HRD dilakukan melalui Desktop menggunakan Admin SDK.
+    match /overtimes/{id} {
+      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && id.matches(request.auth.uid + '_[0-9]{8}')
+        && request.resource.data.status == 'active'
+        && request.resource.data.startAt == request.time
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() > 0
+        && get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.status == 'active';
+      allow update: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && (
+          (resource.data.status == 'active'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['endAt', 'status'])
+            && request.resource.data.endAt == request.time
+            && request.resource.data.status == 'pending')
+          ||
+          (resource.data.status in ['approved', 'rejected']
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.status == 'active'
+            && request.resource.data.startAt == request.time
+            && request.resource.data.reason is string
+            && request.resource.data.reason.size() > 0)
+        );
+      allow delete: if false;
+    }
+
     // Percobaan gagal (untuk ditinjau HRD)
     match /attempts/{id} {
       allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
