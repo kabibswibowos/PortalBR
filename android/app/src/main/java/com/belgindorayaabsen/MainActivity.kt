@@ -58,6 +58,7 @@ private sealed interface Screen {
     data class Pending(val emp: Employee) : Screen
     data class Home(val emp: Employee) : Screen
     data class LeaveForm(val emp: Employee) : Screen
+    data class OvertimeForm(val emp: Employee) : Screen
 }
 
 private fun needed(): Array<String> = buildList {
@@ -93,6 +94,7 @@ private fun AppRoot(activity: Activity) {
     var today by remember { mutableStateOf<com.google.firebase.firestore.DocumentSnapshot?>(null) }
     var history by remember { mutableStateOf<List<DayRecord>>(emptyList()) }
     var leaves by remember { mutableStateOf<List<LeaveRecord>>(emptyList()) }
+    var overtimes by remember { mutableStateOf<List<OvertimeRecord>>(emptyList()) }
     var pendingLoc by remember { mutableStateOf<Pair<android.location.Location, Double>?>(null) }
     var draft by remember { mutableStateOf(Draft(name = Repo.user?.displayName ?: "")) }
 
@@ -102,6 +104,7 @@ private fun AppRoot(activity: Activity) {
             Reminders.syncFromServer(ctx, today?.get("checkIn") != null, today?.get("checkOut") != null)
             history = Repo.history(emp.uid, emp)
             leaves = Repo.myLeaves(emp.uid)
+            overtimes = Repo.myOvertimes(emp.uid)
         } catch (_: Exception) { }
     }
 
@@ -269,12 +272,25 @@ private fun AppRoot(activity: Activity) {
                 today = today,
                 history = history,
                 leaves = leaves,
+                overtimes = overtimes,
                 onIn = { startAttendance(Mode.CHECK_IN, s.emp) },
                 onOut = { startAttendance(Mode.CHECK_OUT, s.emp) },
                 onLeave = { screen = Screen.LeaveForm(s.emp) },
+                onOvertime = { screen = Screen.OvertimeForm(s.emp) },
                 onLogout = { signOut() }
             )
             is Screen.LeaveForm -> LeaveFormScreen(
+                emp = s.emp,
+                onBack = { screen = Screen.Home(s.emp) },
+                onSubmitted = { msg ->
+                    scope.launch {
+                        loadHome(s.emp)
+                        screen = Screen.Home(s.emp)
+                        notice = msg
+                    }
+                }
+            )
+            is Screen.OvertimeForm -> OvertimeFormScreen(
                 emp = s.emp,
                 onBack = { screen = Screen.Home(s.emp) },
                 onSubmitted = { msg ->
@@ -446,9 +462,11 @@ private fun HomeScreen(
     today: com.google.firebase.firestore.DocumentSnapshot?,
     history: List<DayRecord>,
     leaves: List<LeaveRecord>,
+    overtimes: List<OvertimeRecord>,
     onIn: () -> Unit,
     onOut: () -> Unit,
     onLeave: () -> Unit,
+    onOvertime: () -> Unit,
     onLogout: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -519,6 +537,17 @@ private fun HomeScreen(
                     ),
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
                 ) { Text("Tidak Masuk · Ajukan izin/sakit", fontWeight = FontWeight.Bold) }
+
+                // Tombol lembur
+                Button(
+                    onClick = onOvertime,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Amber,
+                        contentColor = androidx.compose.ui.graphics.Color.White
+                    ),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+                ) { Text("Ajukan Lembur", fontWeight = FontWeight.Bold) }
 
                 Text(
                     "Verifikasi lokasi & wajah hanya dijalankan jika absen disimpan. Foto penolakan tidak diunggah ke storage.",
@@ -607,6 +636,36 @@ private fun HomeScreen(
                             }
                             Text("${lv.reason}${if (lv.note.isNotBlank()) " — ${lv.note}" else ""}", color = Ink, style = MaterialTheme.typography.bodySmall)
                             if (!lv.photo.isNullOrBlank()) Text("Surat/dokumen terlampir", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Riwayat lembur
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Riwayat lembur", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (overtimes.isEmpty()) {
+                Text("Belum ada pengajuan lembur.", color = Muted)
+            } else {
+                overtimes.take(20).forEach { ot ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(ot.date, color = Navy, fontWeight = FontWeight.Bold)
+                                Text(ot.status.uppercase(), color = when (ot.status) {
+                                    "approved" -> Teal
+                                    "rejected" -> androidx.compose.ui.graphics.Color(0xFFB22222)
+                                    else -> Amber
+                                }, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+                            }
+                            Text("${ot.startTime}–${ot.endTime}  ·  ${"%.1f".format(ot.hours)} jam", color = Ink, style = MaterialTheme.typography.bodyMedium)
+                            if (ot.reason.isNotBlank()) Text(ot.reason, color = Muted, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -756,6 +815,111 @@ private fun AutoField(label: String, value: String) {
         Text(label, color = Muted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
         Text(value, color = Navy, fontWeight = FontWeight.Medium)
     }
+
+@Composable
+private fun OvertimeFormScreen(
+    emp: Employee,
+    onBack: () -> Unit,
+    onSubmitted: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var date by remember { mutableStateOf(java.time.LocalDate.now(Config.ZONE).toString()) }
+    var start by remember { mutableStateOf(emp.workEnd.ifBlank { "17:00" }) }
+    var end by remember { mutableStateOf("20:00") }
+    var reason by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun parseHm(s: String): java.time.LocalTime? = try {
+        val p = s.trim().split(":")
+        if (p.size != 2) null else java.time.LocalTime.of(p[0].toInt(), p[1].toInt())
+    } catch (_: Exception) { null }
+
+    val hours: Double = run {
+        val a = parseHm(start); val b = parseHm(end)
+        if (a == null || b == null) 0.0
+        else {
+            var m = java.time.Duration.between(a, b).toMinutes().toDouble()
+            if (m < 0) m += 24 * 60
+            m / 60.0
+        }
+    }
+
+    PageShell {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            BrandHeader("LEMBUR")
+            TextButton(onClick = onBack) { Text("Kembali", color = Muted) }
+        }
+        Text("Ajukan lembur", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Isi tanggal, jam mulai–selesai, dan alasan. HR akan meninjau di desktop.", color = Muted)
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Line)
+        ) {
+            Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("DATA KARYAWAN", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                AutoField("Nama", emp.name)
+                AutoField("Jabatan", emp.position.ifBlank { "—" })
+                AutoField("Email", emp.email)
+
+                OutlinedTextField(date, { date = it }, label = { Text("Tanggal (yyyy-MM-dd)") }, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(start, { start = it }, label = { Text("Mulai (HH:mm)") }, modifier = Modifier.weight(1f))
+                    OutlinedTextField(end, { end = it }, label = { Text("Selesai (HH:mm)") }, modifier = Modifier.weight(1f))
+                }
+                Text("Durasi terhitung: ${"%.1f".format(hours)} jam", color = Ink, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    reason, { reason = it },
+                    label = { Text("Alasan / pekerjaan lembur") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 3
+                )
+                if (error != null) Text(error!!, color = androidx.compose.ui.graphics.Color(0xFFB22222))
+
+                Button(
+                    onClick = {
+                        if (parseHm(start) == null || parseHm(end) == null) {
+                            error = "Format jam harus HH:mm, contoh 17:00"
+                            return@Button
+                        }
+                        if (hours <= 0) {
+                            error = "Jam selesai harus setelah jam mulai."
+                            return@Button
+                        }
+                        if (reason.isBlank()) {
+                            error = "Isi alasan lembur."
+                            return@Button
+                        }
+                        if (!Regex("""\d{4}-\d{2}-\d{2}""").matches(date.trim())) {
+                            error = "Tanggal harus yyyy-MM-dd"
+                            return@Button
+                        }
+                        busy = true
+                        error = null
+                        scope.launch {
+                            try {
+                                Repo.submitOvertime(emp, date.trim(), start.trim(), end.trim(), hours, reason.trim())
+                                onSubmitted("Pengajuan lembur terkirim (${"%.1f".format(hours)} jam). Menunggu tinjauan HR.")
+                            } catch (e: Exception) {
+                                error = "Gagal mengirim: ${e.message}"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Amber),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+                ) { Text(if (busy) "Mengirim…" else "Kirim pengajuan lembur", fontWeight = FontWeight.Bold) }
+            }
+        }
+    }
+}
+
+
 }
 
 @Composable

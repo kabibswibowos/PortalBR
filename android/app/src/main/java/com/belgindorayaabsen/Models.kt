@@ -85,3 +85,17 @@ data class LeaveRecord(
     val status: String, // pending | approved | rejected
     val createdAtMs: Long = 0L
 )
+
+/** Pengajuan lembur dari karyawan. */
+data class OvertimeRecord(
+    val id: String,
+    val uid: String,
+    val name: String,
+    val date: String,
+    val startTime: String,  // "17:00"
+    val endTime: String,    // "20:00"
+    val hours: Double,
+    val reason: String,
+    val status: String,     // pending | approved | rejected
+    val createdAtMs: Long = 0L
+)
