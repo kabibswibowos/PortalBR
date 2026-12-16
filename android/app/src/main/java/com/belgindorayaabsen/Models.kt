@@ -63,4 +63,25 @@ data class Employee(
     }
 }
 
-data class DayRecord(val date: String, val inTime: String?, val outTime: String?, val lateMinutes: Int)
+data class DayRecord(
+    val date: String,
+    val inTime: String?,
+    val outTime: String?,
+    val lateMinutes: Int,
+    /** hadir | cuti | sakit | izin | alpha | kosong */
+    val status: String = if (inTime != null) "hadir" else "kosong",
+    val leaveReason: String? = null
+)
+
+/** Pengajuan tidak masuk (sakit/izin/cuti) dari karyawan. */
+data class LeaveRecord(
+    val id: String,
+    val uid: String,
+    val name: String,
+    val date: String,
+    val reason: String,
+    val note: String,
+    val photo: String?,
+    val status: String, // pending | approved | rejected
+    val createdAtMs: Long = 0L
+)

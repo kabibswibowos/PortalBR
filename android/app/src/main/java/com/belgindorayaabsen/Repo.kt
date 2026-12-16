@@ -60,15 +60,103 @@ object Repo {
     }
 
     suspend fun history(uid: String, emp: Employee): List<DayRecord> {
-        val docs = db.collection("attendance").whereEqualTo("uid", uid).get().await().documents
-        return docs.sortedByDescending { it.getString("date") }.take(31).map { d ->
+        val attDocs = db.collection("attendance").whereEqualTo("uid", uid).get().await().documents
+        val leaveDocs = try {
+            db.collection("leaves").whereEqualTo("uid", uid).get().await().documents
+        } catch (_: Exception) { emptyList() }
+
+        val byDate = linkedMapOf<String, DayRecord>()
+        for (d in attDocs) {
+            val date = d.getString("date") ?: continue
             val inTs = d.getTimestamp("checkIn.ts")
             val outTs = d.getTimestamp("checkOut.ts")
-            DayRecord(
-                d.getString("date") ?: "", inTs?.let { fmt(it) }, outTs?.let { fmt(it) },
-                inTs?.let { lateMinutes(it, emp.workStart) } ?: 0
+            byDate[date] = DayRecord(
+                date = date,
+                inTime = inTs?.let { fmt(it) },
+                outTime = outTs?.let { fmt(it) },
+                lateMinutes = inTs?.let { lateMinutes(it, emp.workStart) } ?: 0,
+                status = if (inTs != null) "hadir" else "kosong"
             )
         }
+        for (d in leaveDocs) {
+            val date = d.getString("date") ?: continue
+            val st = d.getString("status") ?: "pending"
+            val reason = d.getString("reason") ?: "izin"
+            val note = d.getString("note") ?: ""
+            val existing = byDate[date]
+            if (existing == null || existing.inTime == null) {
+                byDate[date] = DayRecord(
+                    date = date,
+                    inTime = null,
+                    outTime = null,
+                    lateMinutes = 0,
+                    status = if (st == "approved") reason else "izin-pending",
+                    leaveReason = note.ifBlank { reason }
+                )
+            }
+        }
+        return byDate.values.sortedByDescending { it.date }.take(45)
+    }
+
+    /** Catat percobaan gagal ke Firestore SAJA — tanpa unggah foto ke Supabase (hemat storage). */
+    suspend fun logAttemptNoPhoto(uid: String, data: Map<String, Any?>) {
+        try {
+            withTimeout(12_000) {
+                db.collection("attempts").add(
+                    data + mapOf(
+                        "uid" to uid,
+                        "ts" to FieldValue.serverTimestamp(),
+                        "photo" to null,
+                        "photoSkipped" to true
+                    )
+                ).await()
+            }
+        } catch (_: Exception) { }
+    }
+
+    suspend fun submitLeave(
+        emp: Employee,
+        date: String,
+        reason: String,
+        note: String,
+        photoPath: String?
+    ): String {
+        val ref = db.collection("leaves").document()
+        val payload = mapOf(
+            "uid" to emp.uid,
+            "name" to emp.name,
+            "email" to emp.email,
+            "position" to emp.position,
+            "phone" to emp.phone,
+            "date" to date,
+            "reason" to reason,
+            "note" to note,
+            "photo" to photoPath,
+            "status" to "pending",
+            "createdAt" to FieldValue.serverTimestamp(),
+            "clientTime" to System.currentTimeMillis()
+        )
+        withTimeout(30_000) { ref.set(payload).await() }
+        return ref.id
+    }
+
+    suspend fun myLeaves(uid: String): List<LeaveRecord> {
+        val docs = try {
+            db.collection("leaves").whereEqualTo("uid", uid).get().await().documents
+        } catch (_: Exception) { return emptyList() }
+        return docs.map { d ->
+            LeaveRecord(
+                id = d.id,
+                uid = d.getString("uid") ?: uid,
+                name = d.getString("name") ?: "",
+                date = d.getString("date") ?: "",
+                reason = d.getString("reason") ?: "",
+                note = d.getString("note") ?: "",
+                photo = d.getString("photo"),
+                status = d.getString("status") ?: "pending",
+                createdAtMs = d.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+            )
+        }.sortedByDescending { it.date }
     }
 
     private val tf = DateTimeFormatter.ofPattern("HH:mm")
