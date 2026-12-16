@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.DatePickerDialog
 import android.content.Context
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.ByteArrayOutputStream
@@ -38,6 +39,9 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.FirebaseAuth
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -204,9 +208,18 @@ private fun AppRoot(activity: Activity) {
                     r.startSimilarity < 0.5f || minPair < 0.7f -> notice = "Wajah tidak konsisten selama pengambilan. Ulangi pendaftaran wajah."
                     else -> {
                         SupabaseStorage.upload("master/${u.uid}.jpg", SupabaseStorage.toJpeg(r.photo))
+                        val ktpPath = "identity/${u.uid}.jpg"
+                        val ktpBytes = draft.ktpBytes ?: throw IllegalStateException("Foto KTP wajib diunggah.")
+                        SupabaseStorage.uploadDocument(ktpPath, ktpBytes, "image/jpeg")
                         Repo.createEmployee(u.uid, mapOf(
                             "name" to draft.name.trim(), "email" to (u.email ?: ""), "phone" to draft.phone.trim(),
                             "address" to draft.address.trim(), "birthDate" to (normBirth(draft.birth) ?: draft.birth.trim()),
+                            "nik" to draft.nik.trim(), "birthPlace" to draft.birthPlace.trim(), "gender" to draft.gender.trim(),
+                            "rtRw" to draft.rtRw.trim(), "village" to draft.village.trim(), "district" to draft.district.trim(),
+                            "province" to draft.province.trim(), "city" to draft.city.trim(), "bloodType" to draft.bloodType.trim(),
+                            "religion" to draft.religion.trim(), "maritalStatus" to draft.maritalStatus.trim(),
+                            "occupation" to draft.occupation.trim(), "citizenship" to draft.citizenship.trim(),
+                            "validUntil" to draft.validUntil.trim(), "ktpPhoto" to ktpPath, "ktpUploadedAt" to System.currentTimeMillis(),
                             "position" to "", "status" to "pending", "workStart" to "08:00", "workEnd" to "16:00",
                             "deviceId" to androidId(), "faceEmbedding" to r.embeddings.flatMap { it.toList() },
                             "masterPhoto" to "master/${u.uid}.jpg", "consentAt" to System.currentTimeMillis(),
@@ -332,7 +345,14 @@ private fun normBirth(s: String): String? {
     return try { java.time.LocalDate.of(y.toInt(), m.toInt(), d.toInt()).toString() } catch (e: Exception) { null }
 }
 
-private data class Draft(val name: String = "", val phone: String = "", val address: String = "", val birth: String = "", val consent: Boolean = false)
+private data class Draft(
+    val name: String = "", val phone: String = "", val address: String = "", val birth: String = "",
+    val nik: String = "", val birthPlace: String = "", val gender: String = "", val rtRw: String = "",
+    val village: String = "", val district: String = "", val province: String = "", val city: String = "",
+    val bloodType: String = "", val religion: String = "", val maritalStatus: String = "",
+    val occupation: String = "", val citizenship: String = "", val validUntil: String = "",
+    val ktpBytes: ByteArray? = null, val ktpFileName: String = "", val consent: Boolean = false
+)
 
 private val Navy = androidx.compose.ui.graphics.Color(0xFF102A43)
 private val Ink = androidx.compose.ui.graphics.Color(0xFF243B53)
@@ -423,44 +443,122 @@ private fun Centered(title: String, body: String, content: @Composable ColumnSco
     }
 }
 
+private fun ktpValue(text: String, labels: List<String>): String {
+    val lines = text.lines().map { it.trim() }.filter { it.isNotBlank() }
+    for (line in lines) for (label in labels) {
+        val m = Regex("(?i)^${Regex.escape(label)}\\s*[:\\-]?\\s*(.+)$").find(line)
+        if (m != null) return m.groupValues[1].trim().trimStart(':', '-', ' ')
+    }
+    return ""
+}
+private fun parseKtpText(text: String, d: Draft): Draft {
+    val nik = Regex("\\b\\d{16}\\b").find(text)?.value ?: d.nik
+    val b = ktpValue(text, listOf("Tempat/Tgl Lahir", "Tempat/Tanggal Lahir")).split(",", limit = 2)
+    return d.copy(
+        nik=nik, name=ktpValue(text,listOf("Nama")).ifBlank{d.name},
+        birthPlace=b.getOrNull(0)?.trim().orEmpty().ifBlank{d.birthPlace},
+        birth=b.getOrNull(1)?.trim()?.replace("/", "-")?.replace(" ", "-") ?: d.birth,
+        gender=ktpValue(text,listOf("Jenis Kelamin")).ifBlank{d.gender},
+        address=ktpValue(text,listOf("Alamat")).ifBlank{d.address},
+        rtRw=ktpValue(text,listOf("RT/RW")).ifBlank{d.rtRw},
+        village=ktpValue(text,listOf("Kel/Desa","Kelurahan/Desa")).ifBlank{d.village},
+        district=ktpValue(text,listOf("Kecamatan")).ifBlank{d.district},
+        province=ktpValue(text,listOf("Provinsi")).ifBlank{d.province},
+        city=ktpValue(text,listOf("Kabupaten","Kota")).ifBlank{d.city},
+        bloodType=ktpValue(text,listOf("Gol. Darah","Golongan Darah")).ifBlank{d.bloodType},
+        religion=ktpValue(text,listOf("Agama")).ifBlank{d.religion},
+        maritalStatus=ktpValue(text,listOf("Status Perkawinan")).ifBlank{d.maritalStatus},
+        occupation=ktpValue(text,listOf("Pekerjaan")).ifBlank{d.occupation},
+        citizenship=ktpValue(text,listOf("Kewarganegaraan")).ifBlank{d.citizenship},
+        validUntil=ktpValue(text,listOf("Berlaku Hingga")).ifBlank{d.validUntil}
+    )
+}
+
 @Composable
 private fun RegisterForm(d: Draft, set: (Draft) -> Unit, onNext: () -> Unit, onLogout: () -> Unit) {
+    val ctx = LocalContext.current
+    var ocrBusy by remember { mutableStateOf(false) }
+    var ktpStatus by remember { mutableStateOf(if (d.ktpBytes != null) "Foto KTP siap diperiksa" else "Belum ada foto KTP") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            ocrBusy = true
+            kotlinx.coroutines.MainScope().launch {
+                try {
+                    val bmp = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                        ?: throw IllegalStateException("Foto tidak dapat dibuka.")
+                    val scale = minOf(1f, 1800f / maxOf(bmp.width, bmp.height))
+                    val scaled = if (scale < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                    val bytes = out.toByteArray()
+                    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                    val result = recognizer.process(InputImage.fromBitmap(scaled, 0)).await()
+                    set(parseKtpText(result.text, d).copy(ktpBytes = bytes, ktpFileName = "ktp.jpg"))
+                    ktpStatus = if (result.text.isBlank()) "Foto tersimpan, teks belum terbaca. Isi data secara manual." else "OCR selesai. Periksa dan koreksi semua kolom."
+                    recognizer.close()
+                } catch (e: Exception) { ktpStatus = "Gagal membaca KTP: ${e.message}" }
+                finally { ocrBusy = false }
+            }
+        }
+    }
     val missing = buildList {
         if (d.name.isBlank()) add("nama lengkap")
         if (d.phone.isBlank()) add("no. HP")
         if (d.address.isBlank()) add("alamat")
-        if (normBirth(d.birth) == null) add("tanggal lahir (contoh 17-08-1990)")
-        if (!d.consent) add("centang persetujuan")
+        if (normBirth(d.birth) == null) add("tanggal lahir")
+        if (d.nik.filter(Char::isDigit).length != 16) add("NIK 16 digit")
+        if (d.ktpBytes == null) add("foto KTP")
+        if (!d.consent) add("persetujuan")
     }
-    val ok = missing.isEmpty()
     PageShell {
         BrandHeader()
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("Pendaftaran karyawan", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Lengkapi data diri Anda untuk mengajukan akun karyawan.", color = Muted)
+            Text("Unggah KTP untuk membantu mengisi formulir secara otomatis. Periksa dan koreksi hasil pembacaan sebelum melanjutkan.", color = Muted)
         }
         Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("INFORMASI PRIBADI", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                Text("Akun Google", color = Muted, style = MaterialTheme.typography.labelMedium)
-                Text(Repo.user?.email ?: "", color = Navy, fontWeight = FontWeight.SemiBold)
-                OutlinedTextField(d.name, { set(d.copy(name = it)) }, label = { Text("Nama lengkap") }, placeholder = { Text("Sesuai identitas") }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), singleLine = true)
-                OutlinedTextField(d.phone, { set(d.copy(phone = it)) }, label = { Text("Nomor telepon") }, placeholder = { Text("08xxxxxxxxxx") }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), singleLine = true)
-                OutlinedTextField(d.address, { set(d.copy(address = it)) }, label = { Text("Alamat") }, placeholder = { Text("Alamat domisili") }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), minLines = 2)
-                OutlinedTextField(d.birth, { set(d.copy(birth = it)) }, label = { Text("Tanggal lahir") }, placeholder = { Text("17-08-1990") }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), singleLine = true)
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("FOTO KTP", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                OutlinedButton(onClick = { picker.launch("image/*") }, enabled = !ocrBusy, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (ocrBusy) "Membaca teks KTP..." else if (d.ktpBytes == null) "Pilih foto KTP" else "Ganti foto KTP")
+                }
+                Text(ktpStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
+                Divider()
+                Text("DATA IDENTITAS — HASIL OCR DAPAT DIEDIT", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Text("Akun Google: ${Repo.user?.email ?: ""}", color = Muted, style = MaterialTheme.typography.labelMedium)
+                @Composable fun field(value: String, label: String, update: (String) -> Draft) {
+                    OutlinedTextField(value, { set(update(it)) }, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), singleLine = true)
+                }
+                field(d.nik, "NIK (16 digit)") { d.copy(nik = it) }
+                field(d.name, "Nama lengkap") { d.copy(name = it) }
+                field(d.birthPlace, "Tempat lahir") { d.copy(birthPlace = it) }
+                field(d.birth, "Tanggal lahir (DD-MM-YYYY)") { d.copy(birth = it) }
+                field(d.gender, "Jenis kelamin") { d.copy(gender = it) }
+                field(d.phone, "Nomor telepon") { d.copy(phone = it) }
+                field(d.address, "Alamat") { d.copy(address = it) }
+                field(d.rtRw, "RT/RW") { d.copy(rtRw = it) }
+                field(d.village, "Kelurahan/Desa") { d.copy(village = it) }
+                field(d.district, "Kecamatan") { d.copy(district = it) }
+                field(d.province, "Provinsi") { d.copy(province = it) }
+                field(d.city, "Kabupaten/Kota") { d.copy(city = it) }
+                field(d.bloodType, "Golongan darah") { d.copy(bloodType = it) }
+                field(d.religion, "Agama") { d.copy(religion = it) }
+                field(d.maritalStatus, "Status perkawinan") { d.copy(maritalStatus = it) }
+                field(d.occupation, "Pekerjaan") { d.copy(occupation = it) }
+                field(d.citizenship, "Kewarganegaraan") { d.copy(citizenship = it) }
+                field(d.validUntil, "Berlaku hingga") { d.copy(validUntil = it) }
                 Surface(color = androidx.compose.ui.graphics.Color(0xFFF1F5F8), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(13.dp)) {
                         Text("JABATAN", color = Muted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         Text("Ditentukan oleh HR", color = Navy, fontWeight = FontWeight.SemiBold)
-                        Text("Jabatan akan diisi setelah pengajuan Anda ditinjau.", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 Row(verticalAlignment = Alignment.Top) {
                     Checkbox(d.consent, { set(d.copy(consent = it)) }, colors = CheckboxDefaults.colors(checkedColor = Teal))
-                    Text("Saya menyetujui perusahaan memproses foto dan pola wajah saya untuk keperluan absensi, sesuai kebijakan privasi perusahaan.", Modifier.padding(top = 12.dp), color = Ink, style = MaterialTheme.typography.bodySmall)
+                    Text("Saya menyetujui perusahaan memproses foto identitas dan data wajah untuk administrasi serta absensi sesuai kebijakan privasi perusahaan.", Modifier.padding(top = 12.dp), color = Ink, style = MaterialTheme.typography.bodySmall)
                 }
-                if (!ok) Text("Lengkapi: ${missing.joinToString(", ")}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                Button(onNext, enabled = ok, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Lanjut ke pendaftaran wajah", fontWeight = FontWeight.Bold) }
+                if (missing.isNotEmpty()) Text("Lengkapi: ${missing.joinToString(", ")}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Button(onNext, enabled = missing.isEmpty() && !ocrBusy, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Lanjut ke pendaftaran wajah", fontWeight = FontWeight.Bold) }
                 OutlinedButton(onLogout, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Keluar") }
             }
         }
