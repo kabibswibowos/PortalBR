@@ -27,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.ClearCredentialStateRequest
@@ -47,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.time.LocalDate
 import java.time.LocalTime
+import java.util.Locale
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -122,7 +125,7 @@ private fun AppRoot(activity: Activity) {
             val e = Repo.employee(u.uid)
             Reminders.setUid(ctx, u.uid)
             when {
-                e == null -> { draft = draft.copy(name = draft.name.ifBlank { u.displayName ?: "" }); screen = Screen.Register }
+                e == null -> { screen = Screen.Register }
                 !e.active -> screen = Screen.Pending(e)
                 else -> { Reminders.saveSchedule(ctx, e.workStart, e.workEnd); loadHome(e); screen = Screen.Home(e) }
             }
@@ -216,17 +219,17 @@ private fun AppRoot(activity: Activity) {
                             "address" to draft.address.trim(), "birthDate" to (normBirth(draft.birth) ?: draft.birth.trim()),
                             "nik" to draft.nik.trim(), "birthPlace" to draft.birthPlace.trim(), "gender" to draft.gender.trim(),
                             "rtRw" to draft.rtRw.trim(), "village" to draft.village.trim(), "district" to draft.district.trim(),
-                            "province" to draft.province.trim(), "city" to draft.city.trim(), "bloodType" to draft.bloodType.trim(),
-                            "religion" to draft.religion.trim(), "maritalStatus" to draft.maritalStatus.trim(),
-                            "occupation" to draft.occupation.trim(), "citizenship" to draft.citizenship.trim(),
-                            "validUntil" to draft.validUntil.trim(), "ktpPhoto" to ktpPath, "ktpUploadedAt" to System.currentTimeMillis(),
+                            "province" to draft.province.trim(), "city" to draft.city.trim(),
+                            "religion" to draft.religion.trim(),
+                            "ktpPhoto" to ktpPath, "ktpUploadedAt" to System.currentTimeMillis(),
                             "position" to "", "status" to "pending", "workStart" to "08:00", "workEnd" to "16:00",
                             "deviceId" to androidId(), "faceEmbedding" to r.embeddings.flatMap { it.toList() },
                             "masterPhoto" to "master/${u.uid}.jpg", "consentAt" to System.currentTimeMillis(),
+                            "consentVersion" to FACE_CONSENT_VERSION,
                             "spoofScoreAtRegister" to r.spoofScore.toDouble()
                         ))
                         refresh()
-                        notice = "Pendaftaran wajah tersimpan. (skor spoof ${"%.2f".format(r.spoofScore)})"
+                        notice = "Pendaftaran berhasil dikirim untuk diperiksa. Tunggu informasi selanjutnya melalui email atau nomor WhatsApp yang Anda daftarkan."
                     }
                 }
                 return@launch
@@ -345,6 +348,34 @@ private fun normBirth(s: String): String? {
     return try { java.time.LocalDate.of(y.toInt(), m.toInt(), d.toInt()).toString() } catch (e: Exception) { null }
 }
 
+private const val FACE_CONSENT_VERSION = "2026-12-16-v1"
+
+private fun formatBirthInput(raw: String): String {
+    val digits = raw.filter(Char::isDigit).take(8)
+    return buildString {
+        append(digits.take(2))
+        if (digits.length >= 2) append('/')
+        if (digits.length > 2) append(digits.substring(2, minOf(4, digits.length)))
+        if (digits.length >= 4) append('/')
+        if (digits.length > 4) append(digits.substring(4))
+    }
+}
+
+private fun formatBirthDate(day: Int, month: Int, year: Int): String =
+    String.format(Locale.ROOT, "%02d/%02d/%04d", day, month, year)
+
+private fun addressBlock(d: Draft): String =
+    listOf(d.address, d.rtRw, d.village, d.district, d.city, d.province).joinToString("\n")
+
+private fun withAddressBlock(d: Draft, value: String): Draft {
+    val lines = value.split('\n').take(6).map { it.trim() }
+    return d.copy(
+        address = lines.getOrElse(0) { "" }, rtRw = lines.getOrElse(1) { "" },
+        village = lines.getOrElse(2) { "" }, district = lines.getOrElse(3) { "" },
+        city = lines.getOrElse(4) { "" }, province = lines.getOrElse(5) { "" },
+    )
+}
+
 private data class Draft(
     val name: String = "", val phone: String = "", val address: String = "", val birth: String = "",
     val nik: String = "", val birthPlace: String = "", val gender: String = "", val rtRw: String = "",
@@ -370,7 +401,7 @@ private fun BrandHeader(subtitle: String = "ABSENSI KARYAWAN") {
             Box(contentAlignment = Alignment.Center) { Text("◷", color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.headlineMedium) }
         }
         Column {
-            Text("hadiranku", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+            Text("Belgindo Attend", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
             Text(subtitle, color = Muted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified)
         }
     }
@@ -408,19 +439,27 @@ private fun LoginScreen(busy: Boolean, onLogin: () -> Unit) {
                 Text("Pastikan kamera dan GPS perangkat aktif ketika melakukan pendaftaran maupun absensi.", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text("Hadiranku · Absensi Karyawan", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
+        Text("Belgindo Attend · Absensi Karyawan", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
 }
 
 @Composable
 private fun PendingScreen(emp: Employee, contact: String, busy: Boolean, onRefresh: () -> Unit, onLogout: () -> Unit) {
+    val rejected = emp.status == "rejected"
+    val inactive = emp.status == "inactive"
     PageShell {
         BrandHeader()
         Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                Surface(color = AmberPale, shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)) { Text("MENUNGGU PERSETUJUAN", Modifier.padding(horizontal = 12.dp, vertical = 7.dp), color = androidx.compose.ui.graphics.Color(0xFF9A6700), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
-                Text("Pendaftaran diterima", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Terima kasih, ${emp.name}. Data dan pendaftaran wajah Anda sudah dikirim ke HR.", color = Muted)
+                Surface(color = AmberPale, shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)) { Text(when { rejected -> "PENDAFTARAN DITOLAK"; inactive -> "AKUN TIDAK AKTIF"; else -> "MENUNGGU PERSETUJUAN" }, Modifier.padding(horizontal = 12.dp, vertical = 7.dp), color = androidx.compose.ui.graphics.Color(0xFF9A6700), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
+                Text(when { rejected -> "Pendaftaran tidak disetujui"; inactive -> "Akun tidak aktif"; else -> "Pendaftaran diterima" }, color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(when {
+                    rejected && emp.faceBiometricDeleted -> "HR telah menolak pendaftaran. Template wajah dan foto master telah dihapus. Hubungi HR jika memerlukan penjelasan."
+                    rejected -> "HR telah menolak pendaftaran. Hubungi HR untuk informasi lebih lanjut tentang data yang tersimpan."
+                    inactive && emp.faceBiometricDeleted -> "Akun ini tidak aktif. Template wajah dan foto master telah dihapus. Hubungi HR untuk informasi lebih lanjut."
+                    inactive -> "Akun ini tidak aktif. Hubungi HR untuk informasi lebih lanjut tentang data yang tersimpan."
+                    else -> "Terima kasih, ${emp.name}. Data dan pendaftaran wajah Anda sudah dikirim ke HR."
+                }, color = Muted)
                 HorizontalDivider(color = Line)
                 Text("Apa selanjutnya?", color = Navy, fontWeight = FontWeight.Bold)
                 Text("HR akan memeriksa pengajuan, menentukan jabatan, lalu mengaktifkan akun. Setelah aktif, menu absensi harian akan terbuka.", color = Muted)
@@ -457,7 +496,7 @@ private fun parseKtpText(text: String, d: Draft): Draft {
     return d.copy(
         nik=nik, name=ktpValue(text,listOf("Nama")).ifBlank{d.name},
         birthPlace=b.getOrNull(0)?.trim().orEmpty().ifBlank{d.birthPlace},
-        birth=b.getOrNull(1)?.trim()?.replace("/", "-")?.replace(" ", "-") ?: d.birth,
+        birth=formatBirthInput(b.getOrNull(1)?.trim() ?: d.birth),
         gender=ktpValue(text,listOf("Jenis Kelamin")).ifBlank{d.gender},
         address=ktpValue(text,listOf("Alamat")).ifBlank{d.address},
         rtRw=ktpValue(text,listOf("RT/RW")).ifBlank{d.rtRw},
@@ -478,6 +517,8 @@ private fun parseKtpText(text: String, d: Draft): Draft {
 private fun RegisterForm(d: Draft, set: (Draft) -> Unit, onNext: () -> Unit, onLogout: () -> Unit) {
     val ctx = LocalContext.current
     var ocrBusy by remember { mutableStateOf(false) }
+    var showFaceAgreement by remember { mutableStateOf(false) }
+    var agreementChecked by remember { mutableStateOf(false) }
     var ktpStatus by remember { mutableStateOf(if (d.ktpBytes != null) "Foto KTP siap diperiksa" else "Belum ada foto KTP") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -503,12 +544,11 @@ private fun RegisterForm(d: Draft, set: (Draft) -> Unit, onNext: () -> Unit, onL
     }
     val missing = buildList {
         if (d.name.isBlank()) add("nama lengkap")
-        if (d.phone.isBlank()) add("no. HP")
+        if (d.phone.isBlank()) add("nomor telepon / WhatsApp aktif")
         if (d.address.isBlank()) add("alamat")
         if (normBirth(d.birth) == null) add("tanggal lahir")
         if (d.nik.filter(Char::isDigit).length != 16) add("NIK 16 digit")
         if (d.ktpBytes == null) add("foto KTP")
-        if (!d.consent) add("persetujuan")
     }
     PageShell {
         BrandHeader()
@@ -524,7 +564,7 @@ private fun RegisterForm(d: Draft, set: (Draft) -> Unit, onNext: () -> Unit, onL
                 }
                 Text(ktpStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
                 Divider()
-                Text("DATA IDENTITAS — HASIL OCR DAPAT DIEDIT", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Text("DATA IDENTITAS", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 Text("Akun Google: ${Repo.user?.email ?: ""}", color = Muted, style = MaterialTheme.typography.labelMedium)
                 @Composable fun field(value: String, label: String, update: (String) -> Draft) {
                     OutlinedTextField(value, { set(update(it)) }, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), singleLine = true)
@@ -532,37 +572,72 @@ private fun RegisterForm(d: Draft, set: (Draft) -> Unit, onNext: () -> Unit, onL
                 field(d.nik, "NIK (16 digit)") { d.copy(nik = it) }
                 field(d.name, "Nama lengkap") { d.copy(name = it) }
                 field(d.birthPlace, "Tempat lahir") { d.copy(birthPlace = it) }
-                field(d.birth, "Tanggal lahir (DD-MM-YYYY)") { d.copy(birth = it) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = d.birth,
+                        onValueChange = { set(d.copy(birth = formatBirthInput(it))) },
+                        label = { Text("Tanggal lahir (DD/MM/YYYY)") },
+                        modifier = Modifier.weight(1f),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        placeholder = { Text("DD/MM/YYYY") },
+                    )
+                    OutlinedButton(onClick = {
+                        val initial = normBirth(d.birth)?.let { LocalDate.parse(it) } ?: LocalDate.now()
+                        DatePickerDialog(ctx, { _, year, month, day ->
+                            set(d.copy(birth = formatBirthDate(day, month + 1, year)))
+                        }, initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
+                    }) { Text("Kalender") }
+                }
                 field(d.gender, "Jenis kelamin") { d.copy(gender = it) }
-                field(d.phone, "Nomor telepon") { d.copy(phone = it) }
-                field(d.address, "Alamat") { d.copy(address = it) }
-                field(d.rtRw, "RT/RW") { d.copy(rtRw = it) }
-                field(d.village, "Kelurahan/Desa") { d.copy(village = it) }
-                field(d.district, "Kecamatan") { d.copy(district = it) }
-                field(d.province, "Provinsi") { d.copy(province = it) }
-                field(d.city, "Kabupaten/Kota") { d.copy(city = it) }
-                field(d.bloodType, "Golongan darah") { d.copy(bloodType = it) }
+                field(d.phone, "Nomor telepon / WhatsApp aktif") { d.copy(phone = it) }
+                OutlinedTextField(
+                    value = addressBlock(d),
+                    onValueChange = { set(withAddressBlock(d, it)) },
+                    label = { Text("Alamat sesuai KTP") },
+                    placeholder = { Text("Alamat lengkap, RT/RW, Kelurahan/Desa, Kecamatan, Kabupaten/Kota, Provinsi (urut per baris)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                    minLines = 5,
+                    maxLines = 5,
+                )
+                Text("Isi urut per baris: alamat, RT/RW, kelurahan/desa, kecamatan, kabupaten/kota, provinsi.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 field(d.religion, "Agama") { d.copy(religion = it) }
-                field(d.maritalStatus, "Status perkawinan") { d.copy(maritalStatus = it) }
-                field(d.occupation, "Pekerjaan") { d.copy(occupation = it) }
-                field(d.citizenship, "Kewarganegaraan") { d.copy(citizenship = it) }
-                field(d.validUntil, "Berlaku hingga") { d.copy(validUntil = it) }
                 Surface(color = androidx.compose.ui.graphics.Color(0xFFF1F5F8), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) {
                     Column(Modifier.fillMaxWidth().padding(13.dp)) {
                         Text("JABATAN", color = Muted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         Text("Ditentukan oleh HR", color = Navy, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                Row(verticalAlignment = Alignment.Top) {
-                    Checkbox(d.consent, { set(d.copy(consent = it)) }, colors = CheckboxDefaults.colors(checkedColor = Teal))
-                    Text("Saya menyetujui perusahaan memproses foto identitas dan data wajah untuk administrasi serta absensi sesuai kebijakan privasi perusahaan.", Modifier.padding(top = 12.dp), color = Ink, style = MaterialTheme.typography.bodySmall)
-                }
                 if (missing.isNotEmpty()) Text("Lengkapi: ${missing.joinToString(", ")}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                Button(onNext, enabled = missing.isEmpty() && !ocrBusy, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Lanjut ke pendaftaran wajah", fontWeight = FontWeight.Bold) }
+                Button(onClick = { if (d.consent) onNext() else { agreementChecked = false; showFaceAgreement = true } }, enabled = missing.isEmpty() && !ocrBusy, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Lanjut ke pendaftaran wajah", fontWeight = FontWeight.Bold) }
                 OutlinedButton(onLogout, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Keluar") }
             }
         }
     }
+    if (showFaceAgreement) AlertDialog(
+        onDismissRequest = { showFaceAgreement = false },
+        title = { Text("Persetujuan penggunaan data wajah") },
+        text = {
+            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("PERJANJIAN PEMROSESAN DATA BIOMETRIK WAJAH", color = Navy, fontWeight = FontWeight.Bold)
+                Text("1. Tujuan. Saya memahami bahwa foto master dan template biometrik wajah diproses untuk pendaftaran identitas karyawan serta verifikasi absensi masuk dan pulang.")
+                Text("2. Batas penggunaan. Data wajah tidak boleh dipakai untuk pemasaran, pemantauan di luar absensi, pengenalan wajah untuk tujuan lain, atau dibagikan kepada pihak yang tidak berwenang. Akses dibatasi kepada petugas HR yang berwenang dan penyedia layanan yang diperlukan untuk menjalankan sistem.")
+                Text("3. Keamanan dan masa simpan. Perusahaan wajib membatasi akses dan melindungi data tersebut. Jika pendaftaran ditolak, template wajah dan foto master dihapus saat HR mengubah status menjadi Ditolak melalui Desktop dan mengonfirmasi penghapusan. Jika hubungan kerja berakhir, data tersebut dihapus saat HR mengubah status menjadi Tidak Aktif melalui Desktop dan mengonfirmasi penghapusan.")
+                Text("4. Data lain. Foto KTP dan catatan absensi merupakan data terpisah. Persetujuan ini tidak menghapus foto KTP atau riwayat absensi; keduanya dikelola menurut kebijakan retensi perusahaan dan kewajiban hukum yang berlaku.")
+                Text("5. Hak dan konsekuensi. Saya dapat meminta informasi atau menyampaikan pertanyaan/pengaduan kepada HR melalui alamat email atau nomor WhatsApp yang saya daftarkan. Tanpa persetujuan ini, pendaftaran wajah dan fitur absensi berbasis verifikasi wajah tidak dapat digunakan.")
+                Row(verticalAlignment = Alignment.Top) {
+                    Checkbox(agreementChecked, { agreementChecked = it }, colors = CheckboxDefaults.colors(checkedColor = Teal))
+                    Text("Saya telah membaca, memahami, dan menyetujui ketentuan pemrosesan data wajah di atas.", Modifier.padding(top = 12.dp), color = Ink, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = agreementChecked, onClick = {
+            set(d.copy(consent = true)); showFaceAgreement = false; onNext()
+        }) { Text("Setuju dan lanjut") } },
+        dismissButton = { TextButton(onClick = { showFaceAgreement = false }) { Text("Tidak setuju") } },
+    )
 }
 
 @Composable
@@ -671,7 +746,7 @@ private fun HomeScreen(
                 }
             }
         }
-        Text("Hadiranku · Data kehadiran tersinkron", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
+        Text("Belgindo Attend · Data kehadiran tersinkron", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
     }
     if (showOvertime) AlertDialog(
         onDismissRequest = { showOvertime = false },
