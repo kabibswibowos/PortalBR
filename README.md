@@ -42,14 +42,14 @@ Catatan: source Android pada arsip ini tidak menyertakan file konfigurasi/build 
 ## Fitur lembur
 - Karyawan menekan **Mulai Lembur**, mengisi alasan, lalu menekan **Selesai Lembur** setelah pekerjaan berakhir.
 - Waktu mulai dan selesai menggunakan server timestamp Firestore.
-- Setelah selesai, status menjadi `pending` dan menunggu keputusan HRD di tab **Lembur** pada Desktop.
-- HRD dapat menyetujui atau menolak. Persetujuan dilakukan melalui Firebase Admin SDK di aplikasi Desktop.
-- Terapkan ulang `server/firestore.rules` di Firebase Console agar izin membuat dan menyelesaikan sesi lembur aktif.
+- Setelah selesai, status menjadi `completed`; persetujuan HRD tidak diperlukan. Desktop memantau perubahan dan menampilkan notifikasi saat lembur dimulai atau selesai.
+- Terapkan ulang `server/firestore.rules` di Firebase Console agar izin transaksi mulai/selesai sesuai status baru.
 
 
-## Pembaruan Smart Attendance v1.2.0
-- Form izin tidak masuk memakai pengisian nama otomatis, tanggal mulai–sampai melalui kalender, dan alasan; tanpa foto/lampiran.
-- Form izin terlambat berada di atas form tidak masuk, mengisi identitas otomatis, meminta alasan, jam mulai izin (HH:MM), dan foto dari kamera atau galeri.
+## Pembaruan Smart Attendance v1.2.1
+- Satu tombol **Pengajuan Izin** membuka formulir terpadu dengan tanggal otomatis hari ini dan kalender untuk mengubah tanggal.
+- Kategori **Datang Terlambat** menampilkan waktu `HH:MM` dan alasan; pengajuan diperiksa HRD.
+- Kategori **Tidak Masuk** dan **Cuti** menampilkan tanggal mulai–sampai, alasan, serta foto wajib dari kamera atau galeri.
 - Aturan UI absensi masuk: 07.55 ke bawah normal; 07.56–07.59 peringatan ringan; 08.00–08.05 peringatan terlambat; 08.06–08.30 dinonaktifkan; mulai 08.31 hanya jika izin terlambat hari itu disetujui HRD dan waktu yang disetujui telah tercapai.
 - Waktu transaksi absensi tetap menggunakan `FieldValue.serverTimestamp()` dari Firestore. Pemeriksaan rentang jam di antarmuka Android masih memakai jam perangkat; untuk penegakan anti-manipulasi penuh, aturan waktu perlu dipindahkan ke Cloud Function/server sebelum produksi.
-- Foto izin terlambat disimpan privat di Supabase Storage pada folder `late_permissions/`; Firestore hanya menyimpan path foto.
+- Foto Tidak Masuk/Cuti disimpan privat di Supabase Storage pada folder `absences/`; Firestore hanya menyimpan path foto. Pengajuan datang terlambat tidak memerlukan foto.

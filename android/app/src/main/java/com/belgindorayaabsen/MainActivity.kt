@@ -291,28 +291,26 @@ private fun AppRoot(activity: Activity) {
                 } },
                 onFinishOvertime = { scope.launch {
                     busy = true
-                    try { Repo.finishOvertime(s.emp.uid); loadHome(s.emp); notice = "Lembur selesai dan menunggu persetujuan HRD." }
+                    try { Repo.finishOvertime(s.emp.uid); loadHome(s.emp); notice = "Lembur selesai. Aktivitas telah tercatat dan HRD mendapat pemberitahuan." }
                     catch (e: Exception) { notice = "Gagal menyelesaikan lembur: ${e.message}" }
                     finally { busy = false }
                 } },
-                onAbsence = { startDate, endDate, reason -> scope.launch {
+                onRequest = { category, startDate, endDate, reason, requestedTime, photo -> scope.launch {
                     busy = true
                     try {
-                        Repo.submitAbsence(s.emp.uid, s.emp, startDate, endDate, reason)
+                        if (category == "Datang Terlambat") {
+                            Repo.submitLatePermission(s.emp.uid, s.emp, startDate, reason, requestedTime ?: "08:31")
+                            notice = "Pengajuan datang terlambat berhasil dikirim dan menunggu pemeriksaan HRD."
+                        } else {
+                            val photoPath = photo?.let {
+                                val path = "absences/${LocalDate.now(Config.ZONE).toString().take(7)}/${s.emp.uid}_${System.currentTimeMillis()}.jpg"
+                                SupabaseStorage.uploadDocument(path, it, "image/jpeg"); path
+                            }
+                            Repo.submitAbsence(s.emp.uid, s.emp, startDate, endDate, reason, category, photoPath)
+                            notice = "Pengajuan $category berhasil dikirim dan menunggu pemeriksaan HRD."
+                        }
                         loadHome(s.emp)
-                        notice = "Pengajuan tidak masuk berhasil dikirim dan menunggu pemeriksaan HRD."
                     } catch (e: Exception) { notice = "Pengajuan gagal dikirim: ${e.message}" }
-                    finally { busy = false }
-                } },
-                onLatePermission = { reason, requestedTime, bytes -> scope.launch {
-                    busy = true
-                    try {
-                        val path = "late_permissions/${LocalDate.now(Config.ZONE).toString().take(7)}/${s.emp.uid}_${System.currentTimeMillis()}.jpg"
-                        SupabaseStorage.uploadDocument(path, bytes, "image/jpeg")
-                        Repo.submitLatePermission(s.emp.uid, s.emp, reason, requestedTime, path)
-                        loadHome(s.emp)
-                        notice = "Pengajuan izin terlambat berhasil dikirim dan menunggu persetujuan HRD."
-                    } catch (e: Exception) { notice = "Pengajuan izin terlambat gagal: ${e.message}" }
                     finally { busy = false }
                 } }, onLogout = { signOut() })
         }
@@ -474,13 +472,12 @@ private fun HomeScreen(
     emp: Employee, today: com.google.firebase.firestore.DocumentSnapshot?, history: List<DayRecord>,
     absences: List<AbsenceRecord>, overtimes: List<OvertimeRecord>, overtimeToday: com.google.firebase.firestore.DocumentSnapshot?,
     onIn: () -> Unit, onOut: () -> Unit, onStartOvertime: (String) -> Unit, onFinishOvertime: () -> Unit,
-    onAbsence: (String, String, String) -> Unit, onLatePermission: (String, String, ByteArray) -> Unit, onLogout: () -> Unit
+    onRequest: (String, String, String, String, String?, ByteArray?) -> Unit, onLogout: () -> Unit
 ) {
     val ctx = LocalContext.current
     var rIn by remember { mutableStateOf(Reminders.remindIn(ctx)) }
     var rOut by remember { mutableStateOf(Reminders.remindOut(ctx)) }
     var showAbsence by remember { mutableStateOf(false) }
-    var showLatePermission by remember { mutableStateOf(false) }
     var showOvertime by remember { mutableStateOf(false) }
     var overtimeReason by remember { mutableStateOf("") }
     val inTs = today?.getTimestamp("checkIn.ts")
@@ -506,15 +503,10 @@ private fun HomeScreen(
                 if (inTs != null) { val l = Repo.lateMinutes(inTs, emp.workStart); if (l > 0) Text("Terlambat $l menit", color = androidx.compose.ui.graphics.Color(0xFFFFD7A0)) }
                 Button({ if (inTs == null) onIn() else onOut() }, enabled = outTs == null, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal, disabledContainerColor = androidx.compose.ui.graphics.Color(0xFF627D98)), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text(nextLabel, fontWeight = FontWeight.Bold) }
                 Text("Verifikasi lokasi dan wajah dilakukan sebelum absensi disimpan.", color = androidx.compose.ui.graphics.Color(0xFFD9E2EC), style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = { showLatePermission = true }, modifier = Modifier.fillMaxWidth().height(48.dp),
+                OutlinedButton(onClick = { showAbsence = true }, modifier = Modifier.fillMaxWidth().height(48.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Teal),
                     border = androidx.compose.foundation.BorderStroke(1.dp, Teal)) {
-                    Text("IZIN TERLAMBAT", fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(onClick = { showAbsence = true }, modifier = Modifier.fillMaxWidth().height(48.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = androidx.compose.ui.graphics.Color(0xFFB42318)),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFB42318))) {
-                    Text("TIDAK MASUK / AJUKAN IZIN", fontWeight = FontWeight.Bold)
+                    Text("PENGAJUAN IZIN", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -522,12 +514,12 @@ private fun HomeScreen(
             Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("LEMBUR", color = androidx.compose.ui.graphics.Color(0xFF8A5A00), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 val otStatus = overtimeToday?.getString("status") ?: "none"
-                Text(when (otStatus) { "active" -> "Lembur sedang berlangsung"; "pending" -> "Lembur selesai · menunggu persetujuan HRD"; "approved" -> "Lembur disetujui HRD"; "rejected" -> "Lembur ditolak HRD"; else -> "Belum ada aktivitas lembur hari ini" }, color = Navy, fontWeight = FontWeight.SemiBold)
+                Text(when (otStatus) { "active" -> "Lembur sedang berlangsung"; "completed" -> "Lembur selesai · tercatat untuk HRD"; else -> "Belum ada aktivitas lembur hari ini" }, color = Navy, fontWeight = FontWeight.SemiBold)
                 if (otStatus == "active") {
                     val started = overtimeToday?.getTimestamp("startAt")?.let { Repo.fmt(it) } ?: "Menunggu waktu server"
                     Text("Mulai: $started WIB", color = Muted, style = MaterialTheme.typography.bodySmall)
                     Button(onClick = onFinishOvertime, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("SELESAI LEMBUR") }
-                } else if (otStatus == "none" || otStatus == "rejected" || otStatus == "approved") {
+                } else if (otStatus != "active" && otStatus != "completed") {
                     Button(onClick = { showOvertime = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("MULAI LEMBUR") }
                 }
             }
@@ -590,50 +582,37 @@ private fun HomeScreen(
         confirmButton = { TextButton(onClick = { val r = overtimeReason.trim(); if (r.isNotEmpty()) { showOvertime = false; overtimeReason = ""; onStartOvertime(r) } }) { Text("Mulai") } },
         dismissButton = { TextButton(onClick = { showOvertime = false }) { Text("Batal") } }
     )
-    if (showAbsence) AbsenceRequestDialog(emp, onDismiss = { showAbsence = false }, onSubmit = { startDate, endDate, reason ->
-        showAbsence = false; onAbsence(startDate, endDate, reason)
-    })
-    if (showLatePermission) LatePermissionDialog(emp, onDismiss = { showLatePermission = false }, onSubmit = { reason, time, photo ->
-        showLatePermission = false; onLatePermission(reason, time, photo)
+    if (showAbsence) UnifiedRequestDialog(emp, onDismiss = { showAbsence = false }, onSubmit = { category, startDate, endDate, reason, time, photo ->
+        showAbsence = false; onRequest(category, startDate, endDate, reason, time, photo)
     })
 }
 
 @Composable
-private fun AbsenceRequestDialog(emp: Employee, onDismiss: () -> Unit, onSubmit: (String, String, String) -> Unit) {
+private fun UnifiedRequestDialog(
+    emp: Employee, onDismiss: () -> Unit,
+    onSubmit: (String, String, String, String, String?, ByteArray?) -> Unit
+) {
     val ctx = LocalContext.current
+    val categories = listOf("Datang Terlambat", "Tidak Masuk", "Cuti")
+    var category by remember { mutableStateOf(categories[0]) }
+    var expanded by remember { mutableStateOf(false) }
     var reason by remember { mutableStateOf("") }
     var startDate by remember { mutableStateOf(LocalDate.now(Config.ZONE).toString()) }
     var endDate by remember { mutableStateOf(LocalDate.now(Config.ZONE).toString()) }
+    var requestedTime by remember { mutableStateOf("08:31") }
+    var photo by remember { mutableStateOf<ByteArray?>(null) }
+    var photoLabel by remember { mutableStateOf("Foto belum dipilih") }
     fun chooseDate(initial: String, update: (String) -> Unit) {
         val d = try { LocalDate.parse(initial) } catch (_: Exception) { LocalDate.now(Config.ZONE) }
         DatePickerDialog(ctx, { _, y, m, day -> update(LocalDate.of(y, m + 1, day).toString()) }, d.year, d.monthValue - 1, d.dayOfMonth).show()
     }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Pengajuan Tidak Masuk") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            OutlinedTextField(value = emp.name, onValueChange = {}, readOnly = true, label = { Text("Nama karyawan") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = startDate, onValueChange = {}, readOnly = true, label = { Text("Tanggal mulai") }, modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton({ chooseDate(startDate) { startDate = it } }) { Text("Kalender") } })
-            OutlinedTextField(value = endDate, onValueChange = {}, readOnly = true, label = { Text("Tanggal sampai") }, modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton({ chooseDate(endDate) { endDate = it } }) { Text("Kalender") } })
-            OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Alasan tidak masuk") }, minLines = 3, modifier = Modifier.fillMaxWidth())
-            Text("Tidak perlu melampirkan foto atau surat.", color = Muted, style = MaterialTheme.typography.bodySmall)
-        } },
-        confirmButton = { TextButton(enabled = reason.isNotBlank() && startDate <= endDate, onClick = { onSubmit(startDate, endDate, reason.trim()) }) { Text("Kirim") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } })
-}
-
-@Composable
-private fun LatePermissionDialog(emp: Employee, onDismiss: () -> Unit, onSubmit: (String, String, ByteArray) -> Unit) {
-    val ctx = LocalContext.current
-    var reason by remember { mutableStateOf("") }
-    var requestedTime by remember { mutableStateOf("08:31") }
-    var photo by remember { mutableStateOf<ByteArray?>(null) }
-    var photoLabel by remember { mutableStateOf("Foto belum dipilih") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) try {
             ctx.contentResolver.openInputStream(uri)?.use { input ->
                 val raw = input.readBytes()
                 if (raw.size <= 5 * 1024 * 1024) {
                     val bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size)
-                    if (bitmap != null) { val out = ByteArrayOutputStream(); bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out); photo = out.toByteArray(); photoLabel = "Foto dari galeri" }
+                    if (bitmap != null) { val out = ByteArrayOutputStream(); bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out); photo = out.toByteArray(); photoLabel = "Foto terpilih" }
                     else photoLabel = "File gambar tidak dapat dibaca"
                 } else photoLabel = "Ukuran foto maksimal 5 MB"
             }
@@ -642,17 +621,29 @@ private fun LatePermissionDialog(emp: Employee, onDismiss: () -> Unit, onSubmit:
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
         if (bmp != null) { val out = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, 85, out); photo = out.toByteArray(); photoLabel = "Foto dari kamera" }
     }
-    val validTime = try { LocalTime.parse(requestedTime).isAfter(LocalTime.of(8, 30)) || LocalTime.parse(requestedTime) == LocalTime.of(8, 31) } catch (_: Exception) { false }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Pengajuan Izin Terlambat") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val isLate = category == "Datang Terlambat"
+    val needsPhoto = !isLate
+    val validTime = try { val t = LocalTime.parse(requestedTime); t.isAfter(LocalTime.of(0, 0)) } catch (_: Exception) { false }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Pengajuan Izin") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(value = emp.name, onValueChange = {}, readOnly = true, label = { Text("Nama karyawan") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Alasan keterlambatan") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = requestedTime, onValueChange = { requestedTime = it.filter { c -> c.isDigit() || c == ':' }.take(5) }, label = { Text("Jam mulai diizinkan (HH:MM)") }, modifier = Modifier.fillMaxWidth())
-            Text("Foto pendukung wajib dilampirkan (maks. 5 MB).", color = Muted, style = MaterialTheme.typography.bodySmall)
-            Text(photoLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { OutlinedButton({ picker.launch("image/*") }) { Text("Galeri") }; OutlinedButton({ camera.launch(null) }) { Text("Kamera") } }
+            Box {
+                OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) { Text("Jenis pengajuan: $category") }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    categories.forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = { category = item; expanded = false; photo = null; photoLabel = "Foto belum dipilih"; if (item == "Cuti") reason = "Ambil cuti" else if (reason == "Ambil cuti") reason = "" }) }
+                }
+            }
+            OutlinedTextField(value = startDate, onValueChange = {}, readOnly = true, label = { Text(if (isLate) "Tanggal kedatangan" else "Tanggal mulai") }, modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton({ chooseDate(startDate) { startDate = it; endDate = it } }) { Text("Kalender") } })
+            if (!isLate) OutlinedTextField(value = endDate, onValueChange = {}, readOnly = true, label = { Text("Tanggal sampai") }, modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton({ chooseDate(endDate) { endDate = it } }) { Text("Kalender") } })
+            if (isLate) OutlinedTextField(value = requestedTime, onValueChange = { v -> requestedTime = v.filter { it.isDigit() || it == ':' }.take(5) }, label = { Text("Jam kedatangan (HH:MM)") }, placeholder = { Text("08:31") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text(if (category == "Cuti") "Alasan cuti" else "Alasan") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            if (needsPhoto) {
+                Text("Foto pendukung wajib dilampirkan (maks. 5 MB).", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text(photoLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { OutlinedButton({ picker.launch("image/*") }) { Text("Galeri") }; OutlinedButton({ camera.launch(null) }) { Text("Kamera") } }
+            }
         } },
-        confirmButton = { TextButton(enabled = reason.isNotBlank() && validTime && photo != null, onClick = { onSubmit(reason.trim(), requestedTime, photo!!) }) { Text("Kirim") } },
+        confirmButton = { TextButton(enabled = reason.isNotBlank() && startDate <= endDate && (!isLate || validTime) && (!needsPhoto || photo != null), onClick = { onSubmit(category, startDate, endDate, reason.trim(), if (isLate) requestedTime else null, photo) }) { Text("Kirim") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } })
 }
 

@@ -59,31 +59,31 @@ object Repo {
         } catch (_: Exception) { }
     }
 
-    suspend fun submitAbsence(uid: String, emp: Employee, startDate: String, endDate: String, reason: String) {
+    suspend fun submitAbsence(uid: String, emp: Employee, startDate: String, endDate: String, reason: String, category: String, photoPath: String?) {
         require(reason.trim().isNotEmpty()) { "Alasan tidak masuk wajib diisi." }
         require(startDate <= endDate) { "Tanggal sampai tidak boleh sebelum tanggal mulai." }
         val id = "${uid}_${startDate.replace("-", "")}_${System.currentTimeMillis()}"
         withTimeout(30_000) {
-            db.collection("absences").document(id).set(mapOf(
+            val data = mutableMapOf<String, Any?>(
                 "uid" to uid, "name" to emp.name, "date" to startDate,
                 "startDate" to startDate, "endDate" to endDate,
-                "reason" to reason.trim(), "status" to "pending",
+                "reason" to reason.trim(), "category" to category, "status" to "pending",
                 "ts" to FieldValue.serverTimestamp()
-            )).await()
+            )
+            if (!photoPath.isNullOrBlank()) data["certificate"] = photoPath
+            db.collection("absences").document(id).set(data).await()
         }
     }
 
-    suspend fun submitLatePermission(uid: String, emp: Employee, reason: String, requestedTime: String, photoPath: String) {
+    suspend fun submitLatePermission(uid: String, emp: Employee, date: String, reason: String, requestedTime: String) {
         require(reason.trim().isNotEmpty()) { "Alasan izin terlambat wajib diisi." }
-        require(photoPath.isNotBlank()) { "Foto pendukung wajib dilampirkan." }
         LocalTime.parse(requestedTime)
-        val date = LocalDate.now(Config.ZONE).toString()
         val id = "${uid}_${date.replace("-", "")}_${System.currentTimeMillis()}"
         withTimeout(30_000) {
             db.collection("late_permissions").document(id).set(mapOf(
                 "uid" to uid, "name" to emp.name, "position" to emp.position,
                 "date" to date, "reason" to reason.trim(), "requestedTime" to requestedTime,
-                "allowedTime" to null, "photo" to photoPath, "status" to "pending",
+                "allowedTime" to null, "status" to "pending",
                 "ts" to FieldValue.serverTimestamp()
             )).await()
         }
@@ -110,7 +110,6 @@ object Repo {
             db.runTransaction { tx ->
                 val old = tx.get(ref)
                 check(!old.exists() || old.getString("status") != "active") { "Lembur hari ini sudah dimulai." }
-                check(!old.exists() || old.getString("status") != "pending") { "Pengajuan lembur hari ini sudah menunggu persetujuan." }
                 tx.set(ref, mapOf(
                     "uid" to emp.uid, "name" to emp.name, "position" to emp.position,
                     "date" to LocalDate.now(Config.ZONE).toString(), "reason" to reason.trim(),
@@ -128,7 +127,7 @@ object Repo {
             db.runTransaction { tx ->
                 val d = tx.get(ref)
                 check(d.exists() && d.getString("status") == "active") { "Tidak ada sesi lembur aktif." }
-                tx.update(ref, mapOf("endAt" to FieldValue.serverTimestamp(), "status" to "pending"))
+                tx.update(ref, mapOf("endAt" to FieldValue.serverTimestamp(), "status" to "completed"))
             }.await()
         }
     }

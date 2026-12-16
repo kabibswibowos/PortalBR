@@ -25,7 +25,8 @@ service cloud.firestore {
 
     // Absensi: waktu wajib waktu server, hanya akun aktif, hanya milik sendiri
     match /attendance/{id} {
-      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow get: if request.auth != null && id.matches(request.auth.uid + '_[0-9]{8}');
+      allow list: if request.auth != null && resource.data.uid == request.auth.uid;
       allow create: if request.auth != null
         && request.resource.data.uid == request.auth.uid
         && id.matches(request.auth.uid + '_[0-9]{8}')
@@ -48,6 +49,8 @@ service cloud.firestore {
         && request.resource.data.reason.size() > 0
         && request.resource.data.startDate is string
         && request.resource.data.endDate is string
+        && request.resource.data.category in ['Tidak Masuk', 'Cuti']
+        && (!('certificate' in request.resource.data) || request.resource.data.certificate is string)
         && get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.status == 'active';
       allow read: if request.auth != null && resource.data.uid == request.auth.uid;
       allow update, delete: if false;
@@ -62,16 +65,17 @@ service cloud.firestore {
         && request.resource.data.reason is string
         && request.resource.data.reason.size() > 0
         && request.resource.data.requestedTime is string
-        && request.resource.data.photo is string
+        && request.resource.data.date is string
         && get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.status == 'active';
       allow read: if request.auth != null && resource.data.uid == request.auth.uid;
       allow update, delete: if false;
     }
 
     // Lembur: karyawan hanya dapat memulai dan menyelesaikan sesi miliknya.
-    // Persetujuan HRD dilakukan melalui Desktop menggunakan Admin SDK.
+    // Tidak memerlukan persetujuan; HRD memantau status melalui Desktop.
     match /overtimes/{id} {
-      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow get: if request.auth != null && id.matches(request.auth.uid + '_[0-9]{8}');
+      allow list: if request.auth != null && resource.data.uid == request.auth.uid;
       allow create: if request.auth != null
         && request.resource.data.uid == request.auth.uid
         && id.matches(request.auth.uid + '_[0-9]{8}')
@@ -86,9 +90,9 @@ service cloud.firestore {
           (resource.data.status == 'active'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['endAt', 'status'])
             && request.resource.data.endAt == request.time
-            && request.resource.data.status == 'pending')
+            && request.resource.data.status == 'completed')
           ||
-          (resource.data.status in ['approved', 'rejected']
+          (resource.data.status in ['approved', 'rejected', 'pending', 'completed']
             && request.resource.data.uid == request.auth.uid
             && request.resource.data.status == 'active'
             && request.resource.data.startAt == request.time
