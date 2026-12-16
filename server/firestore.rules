@@ -1,22 +1,6 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function localMinuteOfDay() {
-      return ((request.time.hours() + 7) % 24) * 60 + request.time.minutes();
-    }
-    function hasApprovedLatePermission() {
-      let permissionId = request.resource.data.checkIn.latePermissionId;
-      return permissionId is string
-        && permissionId.matches(request.auth.uid + '_[0-9]{8}')
-        && get(/databases/$(database)/documents/late_permissions/$(permissionId)).data.uid == request.auth.uid
-        && get(/databases/$(database)/documents/late_permissions/$(permissionId)).data.status == 'approved'
-        && get(/databases/$(database)/documents/late_permissions/$(permissionId)).data.date == request.resource.data.date
-        && get(/databases/$(database)/documents/late_permissions/$(permissionId)).data.expectedMinute <= localMinuteOfDay();
-    }
-    function checkInTimeAllowed() {
-      let m = localMinuteOfDay();
-      return !(m >= 486 && m <= 510) && (m < 511 || hasApprovedLatePermission());
-    }
 
     // Pengaturan kantor: dibaca semua user login, hanya diubah HRD (desktop pakai Admin SDK)
     match /config/{doc} {
@@ -46,7 +30,6 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid
         && id.matches(request.auth.uid + '_[0-9]{8}')
         && request.resource.data.checkIn.ts == request.time
-        && checkInTimeAllowed()
         && get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.status == 'active';
       allow update: if request.auth != null
         && resource.data.uid == request.auth.uid
@@ -56,44 +39,62 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-
-    // Izin tidak masuk: hanya karyawan terkait yang dapat membuat dan membaca pengajuannya.
-    // Persetujuan/perubahan status dilakukan Desktop HRD melalui Admin SDK.
-    match /absence_permissions/{id} {
+    // Pengajuan tidak masuk: hanya karyawan aktif yang dapat membuat pengajuan miliknya.
+    match /absences/{id} {
       allow create: if request.auth != null
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == 'pending'
-        && request.resource.data.fromDate is string
-        && request.resource.data.untilDate is string
-        && request.resource.data.fromDate <= request.resource.data.untilDate
         && request.resource.data.reason is string
-        && request.resource.data.reason.size() > 0;
+        && request.resource.data.reason.size() > 0
+        && request.resource.data.startDate is string
+        && request.resource.data.endDate is string
+        && get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.status == 'active';
       allow read: if request.auth != null && resource.data.uid == request.auth.uid;
       allow update, delete: if false;
     }
 
-    // Izin terlambat: dokumen harian per karyawan, lampiran hanya untuk pengajuan izin.
+    // Izin terlambat: foto disimpan di Supabase Storage; Firestore hanya menyimpan referensi.
+    // Persetujuan HRD dilakukan melalui Desktop menggunakan Admin SDK.
     match /late_permissions/{id} {
       allow create: if request.auth != null
-        && !exists(/databases/$(database)/documents/late_permissions/$(id))
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == 'pending'
-        && request.resource.data.expectedTime is string
-        && request.resource.data.expectedMinute is int
         && request.resource.data.reason is string
         && request.resource.data.reason.size() > 0
-        && request.resource.data.photo is string;
+        && request.resource.data.requestedTime is string
+        && request.resource.data.photo is string
+        && get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.status == 'active';
       allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Lembur: karyawan hanya dapat memulai dan menyelesaikan sesi miliknya.
+    // Persetujuan HRD dilakukan melalui Desktop menggunakan Admin SDK.
+    match /overtimes/{id} {
+      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && id.matches(request.auth.uid + '_[0-9]{8}')
+        && request.resource.data.status == 'active'
+        && request.resource.data.startAt == request.time
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() > 0
+        && get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.status == 'active';
       allow update: if request.auth != null
         && resource.data.uid == request.auth.uid
-        && resource.data.status == 'rejected'
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == 'pending'
-        && request.resource.data.expectedTime is string
-        && request.resource.data.expectedMinute is int
-        && request.resource.data.reason is string
-        && request.resource.data.reason.size() > 0
-        && request.resource.data.photo is string;
+        && (
+          (resource.data.status == 'active'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['endAt', 'status'])
+            && request.resource.data.endAt == request.time
+            && request.resource.data.status == 'pending')
+          ||
+          (resource.data.status in ['approved', 'rejected']
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.status == 'active'
+            && request.resource.data.startAt == request.time
+            && request.resource.data.reason is string
+            && request.resource.data.reason.size() > 0)
+        );
       allow delete: if false;
     }
 

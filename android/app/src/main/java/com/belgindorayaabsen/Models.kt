@@ -64,3 +64,12 @@ data class Employee(
 }
 
 data class DayRecord(val date: String, val inTime: String?, val outTime: String?, val lateMinutes: Int)
+
+
+data class AbsenceRecord(val date: String, val reason: String, val status: String, val endDate: String = "")
+
+
+data class OvertimeRecord(
+    val id: String, val date: String, val startTime: String?, val endTime: String?,
+    val reason: String, val status: String, val durationMinutes: Int
+)
