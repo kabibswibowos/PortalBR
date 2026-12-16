@@ -282,7 +282,7 @@ private fun AppRoot(activity: Activity) {
             is Screen.LeaveForm -> LeaveFormScreen(
                 emp = s.emp,
                 onBack = { screen = Screen.Home(s.emp) },
-                onSubmitted = { msg ->
+                onSubmitted = { msg: String ->
                     scope.launch {
                         loadHome(s.emp)
                         screen = Screen.Home(s.emp)
@@ -293,7 +293,7 @@ private fun AppRoot(activity: Activity) {
             is Screen.OvertimeForm -> OvertimeFormScreen(
                 emp = s.emp,
                 onBack = { screen = Screen.Home(s.emp) },
-                onSubmitted = { msg ->
+                onSubmitted = { msg: String ->
                     scope.launch {
                         loadHome(s.emp)
                         screen = Screen.Home(s.emp)
@@ -815,6 +815,7 @@ private fun AutoField(label: String, value: String) {
         Text(label, color = Muted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
         Text(value, color = Navy, fontWeight = FontWeight.Medium)
     }
+}
 
 @Composable
 private fun OvertimeFormScreen(
@@ -917,9 +918,6 @@ private fun OvertimeFormScreen(
             }
         }
     }
-}
-
-
 }
 
 @Composable
