@@ -9,7 +9,7 @@ data class OfficeConfig(
     val radiusM: Double = 100.0,
     val maxAccuracyM: Double = 50.0,
     val faceThreshold: Double = 0.65,   // cosine similarity minimum
-    val spoofThreshold: Double = 0.20,  // skor anti-spoof di atas ini = dicurigai foto/layar
+    val spoofThreshold: Double = 1.00,  // skor anti-spoof di atas ini = dicurigai foto/layar (kalibrasi dulu; 1.0 = praktis nonaktif)
     val hrContact: String = "kabib.belgindo@gmail.com"
 ) {
     companion object {

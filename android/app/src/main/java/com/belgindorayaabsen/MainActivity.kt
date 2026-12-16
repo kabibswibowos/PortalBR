@@ -170,7 +170,6 @@ private fun AppRoot(activity: Activity) {
             if (mode == Mode.REGISTER) {
                 val minPair = r.embeddings.flatMapIndexed { i, a -> r.embeddings.drop(i + 1).map { FaceEngine.cosine(a, it) } }.minOrNull() ?: 1f
                 when {
-                    r.spoofScore > office.spoofThreshold -> notice = "Wajah terdeteksi tidak asli (foto/layar). Daftar menggunakan wajah langsung di tempat terang."
                     r.startSimilarity < 0.5f || minPair < 0.7f -> notice = "Wajah tidak konsisten selama pengambilan. Ulangi pendaftaran wajah."
                     else -> {
                         SupabaseStorage.upload("master/${u.uid}.jpg", SupabaseStorage.toJpeg(r.photo))
@@ -179,9 +178,11 @@ private fun AppRoot(activity: Activity) {
                             "address" to draft.address.trim(), "birthDate" to (normBirth(draft.birth) ?: draft.birth.trim()),
                             "position" to "", "status" to "pending", "workStart" to "08:00", "workEnd" to "16:00",
                             "deviceId" to androidId(), "faceEmbedding" to r.embeddings.flatMap { it.toList() },
-                            "masterPhoto" to "master/${u.uid}.jpg", "consentAt" to System.currentTimeMillis()
+                            "masterPhoto" to "master/${u.uid}.jpg", "consentAt" to System.currentTimeMillis(),
+                            "spoofScoreAtRegister" to r.spoofScore.toDouble()
                         ))
                         refresh()
+                        notice = "Pendaftaran wajah tersimpan. (skor spoof ${"%.2f".format(r.spoofScore)})"
                     }
                 }
                 return@launch
@@ -194,9 +195,9 @@ private fun AppRoot(activity: Activity) {
             val ym = LocalDate.now(Config.ZONE).toString()
             val tag = ym.replace("-", "")
             val fail: String? = when {
-                r.spoofScore > office.spoofThreshold -> "Gambar wajah terdeteksi tidak asli (foto/layar). Gunakan wajah langsung dan cari tempat lebih terang."
+                r.spoofScore > office.spoofThreshold -> "Gambar wajah terdeteksi tidak asli (foto/layar). Gunakan wajah langsung dan cari tempat lebih terang. (skor ${"%.2f".format(r.spoofScore)}, ambang ${"%.2f".format(office.spoofThreshold)})"
                 r.startSimilarity < 0.5f -> "Verifikasi wajah tidak konsisten. Ulangi dan jangan berganti orang di depan kamera."
-                best < office.faceThreshold -> "Wajah tidak cocok dengan data terdaftar. Cari tempat lebih terang, lepas masker/kacamata/topi, lalu coba lagi."
+                best < office.faceThreshold -> "Wajah tidak cocok dengan data terdaftar. Cari tempat lebih terang, lepas masker/kacamata/topi, lalu coba lagi. (kecocokan ${"%.2f".format(best)}, ambang ${"%.2f".format(office.faceThreshold)})"
                 else -> null
             }
             if (fail != null) {
@@ -223,6 +224,7 @@ private fun AppRoot(activity: Activity) {
                 if (late > 0) "Absen masuk tercatat pukul ${Repo.fmt(ts)}.\n\nAnda terlambat $late menit. Kebijakan denda keterlambatan akan diinformasikan oleh HRD melalui diskusi."
                 else "Absen masuk tercatat pukul ${Repo.fmt(ts)}. Tepat waktu. Terima kasih!"
             } else "Absen pulang tercatat pukul ${Repo.fmt(ts)}. Sampai jumpa!"
+            notice = notice + "\n\n(uji: kecocokan ${"%.2f".format(best)}, spoof ${"%.2f".format(r.spoofScore)})"
         } catch (e: Exception) { notice = "Gagal menyimpan: ${e.message}" } finally { busy = false }
     }
 
