@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -248,14 +249,9 @@ private fun AppRoot(activity: Activity) {
     Box(Modifier.fillMaxSize()) {
         when (val s = screen) {
             Screen.Loading -> Centered("Memuat...", "") { CircularProgressIndicator() }
-            Screen.Login -> Centered("Absensi Karyawan", "Masuk dengan akun Google Anda untuk mendaftar atau absen.") {
-                Button({ googleSignIn() }) { Text("Masuk dengan Google") }
-            }
+            Screen.Login -> LoginScreen(busy = busy, onLogin = { googleSignIn() })
             Screen.Register -> RegisterForm(draft, { draft = it }, onNext = { capture = Mode.REGISTER }, onLogout = { signOut() })
-            is Screen.Pending -> Centered("Menunggu HR", "Pendaftaran Anda sudah diterima.\nHR akan mengisi jabatan dan mengaktifkan akun.\n\nKontak HR: ${office.hrContact}") {
-                Button({ scope.launch { busy = true; refresh(); busy = false } }) { Text("Periksa lagi") }
-                Spacer(Modifier.height(8.dp)); OutlinedButton({ signOut() }) { Text("Keluar") }
-            }
+            is Screen.Pending -> PendingScreen(emp = s.emp, contact = office.hrContact, busy = busy, onRefresh = { scope.launch { busy = true; refresh(); busy = false } }, onLogout = { signOut() })
             is Screen.Home -> HomeScreen(s.emp, today, history,
                 onIn = { startAttendance(Mode.CHECK_IN, s.emp) }, onOut = { startAttendance(Mode.CHECK_OUT, s.emp) },
                 onLogout = { signOut() })
@@ -280,11 +276,91 @@ private fun normBirth(s: String): String? {
 
 private data class Draft(val name: String = "", val phone: String = "", val address: String = "", val birth: String = "", val consent: Boolean = false)
 
+private val Navy = androidx.compose.ui.graphics.Color(0xFF102A43)
+private val Ink = androidx.compose.ui.graphics.Color(0xFF243B53)
+private val Muted = androidx.compose.ui.graphics.Color(0xFF627D98)
+private val Teal = androidx.compose.ui.graphics.Color(0xFF168C83)
+private val TealPale = androidx.compose.ui.graphics.Color(0xFFE7F5F2)
+private val Warm = androidx.compose.ui.graphics.Color(0xFFF7F5F0)
+private val Line = androidx.compose.ui.graphics.Color(0xFFE3E8EE)
+private val AmberPale = androidx.compose.ui.graphics.Color(0xFFFFF4D6)
+
+@Composable
+private fun BrandHeader(subtitle: String = "ABSENSI KARYAWAN") {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+        Surface(color = Navy, shape = androidx.compose.foundation.shape.RoundedCornerShape(13.dp), modifier = Modifier.size(42.dp)) {
+            Box(contentAlignment = Alignment.Center) { Text("◷", color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.headlineMedium) }
+        }
+        Column {
+            Text("hadiranku", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+            Text(subtitle, color = Muted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified)
+        }
+    }
+}
+
+@Composable
+private fun PageShell(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().background(Warm).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+}
+
+@Composable
+private fun LoginScreen(busy: Boolean, onLogin: () -> Unit) {
+    PageShell {
+        BrandHeader()
+        Spacer(Modifier.height(18.dp))
+        Text("Selamat datang kembali.", color = Navy, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("Mulai hari kerja dengan tenang. Kelola kehadiran dan informasi karyawan dalam satu tempat.", color = Muted, style = MaterialTheme.typography.bodyLarge)
+        Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("Masuk ke akun", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Gunakan akun Google perusahaan atau akun Google yang akan didaftarkan.", color = Muted)
+                Button(onClick = onLogin, enabled = !busy, modifier = Modifier.fillMaxWidth().height(54.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = androidx.compose.foundation.shape.RoundedCornerShape(13.dp)) {
+                    Text(if (busy) "Menghubungkan..." else "Masuk dengan Google", fontWeight = FontWeight.Bold)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(color = TealPale, shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)) { Text("✓", Modifier.padding(horizontal = 9.dp, vertical = 5.dp), color = Teal, fontWeight = FontWeight.Bold) }
+                    Text("Data pendaftaran dan kehadiran tersinkron dengan sistem perusahaan.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text("AREA KERJA TERVERIFIKASI", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Text("Lokasi dan identitas diperiksa sebelum absensi", color = Navy, fontWeight = FontWeight.SemiBold)
+                Text("Pastikan kamera dan GPS perangkat aktif ketika melakukan pendaftaran maupun absensi.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Text("Hadiranku · Absensi Karyawan", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+@Composable
+private fun PendingScreen(emp: Employee, contact: String, busy: Boolean, onRefresh: () -> Unit, onLogout: () -> Unit) {
+    PageShell {
+        BrandHeader()
+        Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                Surface(color = AmberPale, shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)) { Text("MENUNGGU PERSETUJUAN", Modifier.padding(horizontal = 12.dp, vertical = 7.dp), color = androidx.compose.ui.graphics.Color(0xFF9A6700), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
+                Text("Pendaftaran diterima", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Terima kasih, ${emp.name}. Data dan pendaftaran wajah Anda sudah dikirim ke HR.", color = Muted)
+                HorizontalDivider(color = Line)
+                Text("Apa selanjutnya?", color = Navy, fontWeight = FontWeight.Bold)
+                Text("HR akan memeriksa pengajuan, menentukan jabatan, lalu mengaktifkan akun. Setelah aktif, menu absensi harian akan terbuka.", color = Muted)
+                Text("Kontak HR: $contact", color = Ink, fontWeight = FontWeight.Medium)
+                Button(onClick = onRefresh, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text(if (busy) "Memeriksa..." else "Periksa status pendaftaran") }
+                OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Keluar", color = Navy) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Centered(title: String, body: String, content: @Composable ColumnScope.() -> Unit = {}) {
-    Column(Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()), Arrangement.Center, Alignment.CenterHorizontally) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        if (body.isNotEmpty()) { Spacer(Modifier.height(12.dp)); Text(body) }
+    Column(Modifier.fillMaxSize().background(Warm).padding(24.dp).verticalScroll(rememberScrollState()), Arrangement.Center, Alignment.CenterHorizontally) {
+        BrandHeader()
+        Spacer(Modifier.height(28.dp))
+        Text(title, color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        if (body.isNotEmpty()) { Spacer(Modifier.height(12.dp)); Text(body, color = Muted) }
         Spacer(Modifier.height(20.dp)); content()
     }
 }
@@ -299,20 +375,37 @@ private fun RegisterForm(d: Draft, set: (Draft) -> Unit, onNext: () -> Unit, onL
         if (!d.consent) add("centang persetujuan")
     }
     val ok = missing.isEmpty()
-    Column(Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Pendaftaran Karyawan", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Text("Akun: ${Repo.user?.email ?: ""}")
-        OutlinedTextField(d.name, { set(d.copy(name = it)) }, label = { Text("Nama lengkap") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(d.phone, { set(d.copy(phone = it)) }, label = { Text("No. HP") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(d.address, { set(d.copy(address = it)) }, label = { Text("Alamat") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(d.birth, { set(d.copy(birth = it)) }, label = { Text("Tanggal lahir (mis. 17-08-1990)") }, modifier = Modifier.fillMaxWidth())
-        Row(verticalAlignment = Alignment.Top) {
-            Checkbox(d.consent, { set(d.copy(consent = it)) })
-            Text("Saya menyetujui perusahaan memproses foto dan pola wajah saya untuk keperluan absensi, sesuai kebijakan privasi perusahaan.", Modifier.padding(top = 12.dp))
+    PageShell {
+        BrandHeader()
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("Pendaftaran karyawan", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Lengkapi data diri Anda untuk mengajukan akun karyawan.", color = Muted)
         }
-        if (!ok) Text("Belum lengkap: ${missing.joinToString(", ")}", color = MaterialTheme.colorScheme.error)
-        Button(onNext, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Lanjut: Daftarkan Wajah") }
-        OutlinedButton(onLogout, modifier = Modifier.fillMaxWidth()) { Text("Keluar") }
+        Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("INFORMASI PRIBADI", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Text("Akun Google", color = Muted, style = MaterialTheme.typography.labelMedium)
+                Text(Repo.user?.email ?: "", color = Navy, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(d.name, { set(d.copy(name = it)) }, label = { Text("Nama lengkap") }, placeholder = { Text("Sesuai identitas") }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), singleLine = true)
+                OutlinedTextField(d.phone, { set(d.copy(phone = it)) }, label = { Text("Nomor telepon") }, placeholder = { Text("08xxxxxxxxxx") }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), singleLine = true)
+                OutlinedTextField(d.address, { set(d.copy(address = it)) }, label = { Text("Alamat") }, placeholder = { Text("Alamat domisili") }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), minLines = 2)
+                OutlinedTextField(d.birth, { set(d.copy(birth = it)) }, label = { Text("Tanggal lahir") }, placeholder = { Text("17-08-1990") }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), singleLine = true)
+                Surface(color = androidx.compose.ui.graphics.Color(0xFFF1F5F8), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("JABATAN", color = Muted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Text("Ditentukan oleh HR", color = Navy, fontWeight = FontWeight.SemiBold)
+                        Text("Jabatan akan diisi setelah pengajuan Anda ditinjau.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Row(verticalAlignment = Alignment.Top) {
+                    Checkbox(d.consent, { set(d.copy(consent = it)) }, colors = CheckboxDefaults.colors(checkedColor = Teal))
+                    Text("Saya menyetujui perusahaan memproses foto dan pola wajah saya untuk keperluan absensi, sesuai kebijakan privasi perusahaan.", Modifier.padding(top = 12.dp), color = Ink, style = MaterialTheme.typography.bodySmall)
+                }
+                if (!ok) Text("Lengkapi: ${missing.joinToString(", ")}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Button(onNext, enabled = ok, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Lanjut ke pendaftaran wajah", fontWeight = FontWeight.Bold) }
+                OutlinedButton(onLogout, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Keluar") }
+            }
+        }
     }
 }
 
@@ -326,38 +419,59 @@ private fun HomeScreen(
     var rOut by remember { mutableStateOf(Reminders.remindOut(ctx)) }
     val inTs = today?.getTimestamp("checkIn.ts")
     val outTs = today?.getTimestamp("checkOut.ts")
-    Column(Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text(emp.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("${emp.position} • ${emp.workStart}–${emp.workEnd} WIB")
-                Spacer(Modifier.height(8.dp))
-                Text("Hari ini: masuk ${inTs?.let { Repo.fmt(it) } ?: "—"} | pulang ${outTs?.let { Repo.fmt(it) } ?: "—"}")
-                if (inTs != null) { val l = Repo.lateMinutes(inTs, emp.workStart); if (l > 0) Text("Terlambat $l menit", color = MaterialTheme.colorScheme.error) }
+    val nextLabel = when { inTs == null -> "ABSEN SEKARANG · MASUK"; outTs == null -> "ABSEN SEKARANG · PULANG"; else -> "ABSENSI HARI INI SELESAI" }
+    PageShell {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            BrandHeader("RUANG KARYAWAN")
+            TextButton(onClick = onLogout) { Text("Keluar", color = Muted) }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Selamat datang, ${emp.name}", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("${emp.position}  ·  ${emp.workStart}–${emp.workEnd} WIB", color = Muted)
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = Navy), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
+            Column(Modifier.fillMaxWidth().padding(19.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                Text("KEHADIRAN HARI INI", color = androidx.compose.ui.graphics.Color(0xFFB7DAD5), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Text(if (inTs == null) "Belum absen masuk" else if (outTs == null) "Anda sudah masuk" else "Hari kerja selesai", color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AttendanceTime("MASUK", inTs?.let { Repo.fmt(it) } ?: "—", Modifier.weight(1f))
+                    AttendanceTime("PULANG", outTs?.let { Repo.fmt(it) } ?: "—", Modifier.weight(1f))
+                }
+                if (inTs != null) { val l = Repo.lateMinutes(inTs, emp.workStart); if (l > 0) Text("Terlambat $l menit", color = androidx.compose.ui.graphics.Color(0xFFFFD7A0)) }
+                Button({ if (inTs == null) onIn() else onOut() }, enabled = outTs == null, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal, disabledContainerColor = androidx.compose.ui.graphics.Color(0xFF627D98)), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text(nextLabel, fontWeight = FontWeight.Bold) }
+                Text("Verifikasi lokasi dan wajah dilakukan sebelum absensi disimpan.", color = androidx.compose.ui.graphics.Color(0xFFD9E2EC), style = MaterialTheme.typography.bodySmall)
             }
         }
-        // Satu tombol: otomatis masuk / pulang. Setelah itu kamera terbuka, cukup angguk — tanpa klik lagi.
-        val label = when { inTs == null -> "ABSEN SEKARANG (MASUK)"; outTs == null -> "ABSEN SEKARANG (PULANG)"; else -> "ABSEN HARI INI SELESAI" }
-        Button({ if (inTs == null) onIn() else onOut() }, enabled = outTs == null, modifier = Modifier.fillMaxWidth().height(64.dp)) { Text(label) }
-
-        Text("Pengaturan peringatan harian", fontWeight = FontWeight.SemiBold)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(rIn, { rIn = it; Reminders.setRemindIn(ctx, it) }); Text("Ingatkan jam ${emp.workStart} jika belum absen masuk")
+        Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+            Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("PENGINGAT HARIAN", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Text("Jangan lewatkan jadwal absensi", color = Navy, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(rIn, { rIn = it; Reminders.setRemindIn(ctx, it) }, colors = CheckboxDefaults.colors(checkedColor = Teal)); Text("Ingatkan pukul ${emp.workStart} jika belum absen masuk", color = Ink, style = MaterialTheme.typography.bodySmall) }
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(rOut, { rOut = it; Reminders.setRemindOut(ctx, it) }, colors = CheckboxDefaults.colors(checkedColor = Teal)); Text("Ingatkan pukul ${emp.workEnd} jika belum absen pulang", color = Ink, style = MaterialTheme.typography.bodySmall) }
+            }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(rOut, { rOut = it; Reminders.setRemindOut(ctx, it) }); Text("Ingatkan jam ${emp.workEnd} jika belum absen pulang")
-        }
-
-        Text("Riwayat kehadiran", fontWeight = FontWeight.SemiBold)
-        if (history.isEmpty()) Text("Belum ada riwayat.")
-        history.forEach {
-            Card(Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(it.date)
-                    Text("${it.inTime ?: "—"} → ${it.outTime ?: "—"}" + if (it.lateMinutes > 0) "  (telat ${it.lateMinutes}m)" else "")
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Riwayat kehadiran", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (history.isEmpty()) Text("Belum ada riwayat kehadiran.", color = Muted)
+            history.forEach { day ->
+                Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(13.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { Text(day.date, color = Navy, fontWeight = FontWeight.SemiBold); if (day.lateMinutes > 0) Text("Terlambat ${day.lateMinutes} menit", color = androidx.compose.ui.graphics.Color(0xFF9E3A38), style = MaterialTheme.typography.bodySmall) }
+                        Text("${day.inTime ?: "—"}  →  ${day.outTime ?: "—"}", color = Ink, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
-        OutlinedButton(onLogout, modifier = Modifier.fillMaxWidth()) { Text("Keluar") }
+        Text("Hadiranku · Data kehadiran tersinkron", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+@Composable
+private fun AttendanceTime(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(modifier, color = androidx.compose.ui.graphics.Color(0xFF243B53), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(label, color = androidx.compose.ui.graphics.Color(0xFFB7DAD5), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            Text(value, color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
     }
 }
