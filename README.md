@@ -1,4 +1,4 @@
-# Absensi Belgindo — APK-A (Android)
+# Belgindo Attend — APK-A (Android)
 
 Paket ini hanya berisi source aplikasi Android karyawan APK-A. Aplikasi Desktop HRD dan APK-B tidak disertakan.
 
