@@ -34,12 +34,11 @@ data class Employee(
     val email: String,
     val phone: String,
     val position: String,
-    val status: String,          // pending | active | inactive | rejected
+    val status: String,          // pending | active | inactive
     val workStart: String,       // "08:00"
     val workEnd: String,         // "16:00"
     val deviceId: String,
-    val face: List<FloatArray>,   // beberapa template wajah (192 dimensi)
-    val faceBiometricDeleted: Boolean
+    val face: List<FloatArray>   // beberapa template wajah (192 dimensi)
 ) {
     val active get() = status == "active" && position.isNotBlank()
 
@@ -58,8 +57,7 @@ data class Employee(
                 workStart = d.getString("workStart") ?: "08:00",
                 workEnd = d.getString("workEnd") ?: "16:00",
                 deviceId = d.getString("deviceId") ?: "",
-                face = templates,
-                faceBiometricDeleted = d.get("faceBiometricDeletedAt") != null
+                face = templates
             )
         }
     }
