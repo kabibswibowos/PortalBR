@@ -75,7 +75,7 @@ object Repo {
         }
     }
 
-    suspend fun submitLatePermission(uid: String, emp: Employee, date: String, reason: String, requestedTime: String) {
+    suspend fun submitLatePermission(uid: String, emp: Employee, date: String, reason: String, requestedTime: String, photoPath: String? = null) {
         require(reason.trim().isNotEmpty()) { "Alasan izin terlambat wajib diisi." }
         LocalTime.parse(requestedTime)
         val id = "${uid}_${date.replace("-", "")}_${System.currentTimeMillis()}"
@@ -84,6 +84,7 @@ object Repo {
                 "uid" to uid, "name" to emp.name, "position" to emp.position,
                 "date" to date, "reason" to reason.trim(), "requestedTime" to requestedTime,
                 "allowedTime" to null, "status" to "pending",
+                "photo" to photoPath,
                 "ts" to FieldValue.serverTimestamp()
             )).await()
         }

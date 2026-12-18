@@ -49,7 +49,7 @@ data class Employee(
             val templates = flat.chunked(DIM).filter { it.size == DIM }.map { it.toFloatArray() }
             return Employee(
                 uid = d.id,
-                name = d.getString("name") ?: "",
+                name = NameFmt.title(d.getString("name") ?: ""),
                 email = d.getString("email") ?: "",
                 phone = d.getString("phone") ?: "",
                 position = d.getString("position") ?: "",
@@ -73,3 +73,16 @@ data class OvertimeRecord(
     val id: String, val date: String, val startTime: String?, val endTime: String?,
     val reason: String, val status: String, val durationMinutes: Int
 )
+
+/** Format nama: huruf pertama tiap kata kapital, sisanya kecil (Kabib Wibowo). */
+object NameFmt {
+    fun title(s: String): String {
+        val sb = StringBuilder(s.length)
+        var cap = true
+        for (c in s) {
+            if (c.isLetter()) { sb.append(if (cap) c.uppercaseChar() else c.lowercaseChar()); cap = false }
+            else { sb.append(c); cap = (c == ' ' || c == '-' || c == '.' || c == '\'') }
+        }
+        return sb.toString()
+    }
+}

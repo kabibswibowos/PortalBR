@@ -15,7 +15,10 @@ service cloud.firestore {
         && request.resource.data.status == 'pending'
         && request.resource.data.position == ''
         && request.resource.data.faceEmbedding is list
-        && request.resource.data.faceEmbedding.size() == 576;
+        && request.resource.data.faceEmbedding.size() == 576
+        && request.resource.data.nik is string
+        && request.resource.data.nik.matches('[0-9]{16}')
+        && request.resource.data.ktpPhoto is string;
       // Hanya boleh mengikat perangkat bila HRD sudah mereset (deviceId kosong)
       allow update: if request.auth != null && request.auth.uid == uid
         && resource.data.deviceId == ''

@@ -1,4 +1,4 @@
-# Belgindo Attend — APK-A (Android)
+# Absensi Belgindo — APK-A (Android)
 
 Paket ini hanya berisi source aplikasi Android karyawan APK-A. Aplikasi Desktop HRD dan APK-B tidak disertakan.
 
@@ -54,27 +54,16 @@ Catatan: source Android pada arsip ini tidak menyertakan file konfigurasi/build 
 - Waktu transaksi absensi tetap menggunakan `FieldValue.serverTimestamp()` dari Firestore. Pemeriksaan rentang jam di antarmuka Android masih memakai jam perangkat; untuk penegakan anti-manipulasi penuh, aturan waktu perlu dipindahkan ke Cloud Function/server sebelum produksi.
 - Foto Tidak Masuk/Cuti disimpan privat di Supabase Storage pada folder `absences/`; Firestore hanya menyimpan path foto. Pengajuan datang terlambat tidak memerlukan foto.
 
+## Pembaruan: foto KTP & isi otomatis saat pendaftaran
+1. Tambahkan satu baris dependensi di `android/app/build.gradle.kts` (blok `dependencies`):
+   `implementation("com.google.mlkit:text-recognition:16.0.1")`
+2. Pendaftaran kini: login Google -> foto/pilih KTP -> data terisi otomatis (bisa diedit) -> daftar wajah.
+   Pembacaan KTP terjadi di HP (ML Kit, offline). Foto KTP diunggah ke Supabase `ktp/` hanya SETELAH pendaftaran wajah lolos.
+3. Jalankan ulang `server/supabase_setup.sql` dan tempel `server/firestore.rules` yang baru (NIK wajib 16 digit + foto KTP).
+4. Menambah `res/xml/file_paths.xml` dan penyedia `FileProvider` di AndroidManifest (untuk memotret KTP beresolusi penuh).
 
-## Pendaftaran KTP dan OCR
-- Setelah login Google, formulir pendaftaran menyediakan unggah foto KTP sisi depan.
-- OCR berjalan di perangkat memakai Google ML Kit Text Recognition Latin; hasil NIK, nama, tempat/tanggal lahir, jenis kelamin, alamat, RT/RW, kelurahan/desa, kecamatan, kabupaten/kota, provinsi, golongan darah, agama, status perkawinan, pekerjaan, kewarganegaraan, dan masa berlaku diisikan sebagai bantuan.
-- Semua kolom tetap dapat diperiksa dan diedit karyawan sebelum mengirim pendaftaran. OCR yang tidak terbaca tidak otomatis mengisi nilai palsu; pengguna dapat mengisi manual.
-- Foto KTP diunggah ke bucket privat Supabase pada `identity/{uid}.jpg`; path dan hasil formulir disimpan pada dokumen `employees/{uid}`. Desktop HRD menggunakan service key dari konfigurasi lokal untuk melihat foto KTP.
-- Jalankan ulang `server/supabase_setup.sql` agar kebijakan insert mengizinkan folder `identity/`. Pastikan bucket `absensi` tetap PRIVATE dan jangan pernah memasukkan service-role key ke APK.
-- Karena arsip ini tidak menyertakan konfigurasi Gradle, tambahkan dependency berikut pada `android/app/build.gradle` (atau file Gradle modul yang digunakan) sebelum build:
-  `implementation("com.google.mlkit:text-recognition:16.0.1")`
-- OCR bukan verifikasi keaslian dokumen. HRD tetap perlu memeriksa data identitas dan foto dokumen secara manual.
-
-
-## Konfigurasi Gradle dan OCR KTP
-
-Arsip pembaruan ini sudah digabung dengan konfigurasi Gradle yang dikirim terpisah:
-- `build.gradle.kts`
-- `settings.gradle.kts`
-- `gradle.properties`
-- `app/build.gradle.kts`
-
-Dependency ML Kit Text Recognition sudah ditambahkan ke `app/build.gradle.kts`:
-`com.google.mlkit:text-recognition:16.0.1`
-
-Saat menyalin ke repository GitHub, salin isi folder `ProyekAbsensi/Android/android/` ke folder `android/` di repository (pertahankan file `gradlew`, `gradlew.bat`, dan folder `gradle/wrapper/` yang sudah ada di repository). Jangan menimpa wrapper yang sudah berfungsi.
+## Belgindo Attend: pembaruan pendaftaran & izin
+- Nama aplikasi: **Belgindo Attend** (label APK dan tampilan; package `com.belgindorayaabsen` tetap agar Firebase tidak putus).
+- Pendaftaran: kolom alamat jadi satu kotak 5 baris, tanggal lahir otomatis `dd/mm/yyyy` + kalender, persetujuan data (gaya lisensi) sebelum daftar wajah, notifikasi "berhasil dikirim untuk diperiksa" setelah kirim.
+- Dialog pengajuan izin: lebih lebar, jam kedatangan kosong dengan format `HH:mm`, foto pendukung opsional (maks. 2 MB, otomatis dikompres) untuk semua jenis pengajuan.
+- Nama karyawan ditampilkan berhuruf awal kapital.

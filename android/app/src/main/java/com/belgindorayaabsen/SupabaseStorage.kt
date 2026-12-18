@@ -32,7 +32,11 @@ object SupabaseStorage {
             .post(bytes.toRequestBody(contentType.toMediaType()))
             .build()
         http.newCall(req).execute().use {
-            if (!it.isSuccessful) throw IOException("Unggah foto gagal (${it.code}): ${it.body?.string()}")
+            if (!it.isSuccessful) {
+                val body = it.body?.string().orEmpty()
+                if (it.code == 409 || body.contains("Duplicate") || body.contains("already exists")) return@use // sudah terunggah sebelumnya
+                throw IOException("Unggah foto gagal (${it.code}): $body")
+            }
         }
     }
 }
