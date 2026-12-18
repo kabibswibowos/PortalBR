@@ -1,0 +1,12 @@
+{
+  "name": "belgindo-attend-functions",
+  "private": true,
+  "engines": { "node": "22" },
+  "main": "index.js",
+  "scripts": { "lint": "node --check index.js", "deploy": "firebase deploy --only functions" },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.57.4",
+    "firebase-admin": "^13.5.0",
+    "firebase-functions": "^6.4.0"
+  }
+}

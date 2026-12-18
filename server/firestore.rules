@@ -70,21 +70,13 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
-    // Absensi: waktu wajib waktu server, hanya akun aktif, hanya milik sendiri
+    // Absensi hanya boleh ditulis backend (Firebase Admin SDK / Cloud Functions).
+    // Klien karyawan hanya dapat membaca dokumen miliknya; tidak dapat memalsukan
+    // koordinat, skor, waktu server, atau membuat/mengubah catatan secara langsung.
     match /attendance/{id} {
       allow get: if request.auth != null && id.matches(request.auth.uid + '_[0-9]{8}');
       allow list: if request.auth != null && resource.data.uid == request.auth.uid;
-      allow create: if request.auth != null
-        && request.resource.data.uid == request.auth.uid
-        && id.matches(request.auth.uid + '_[0-9]{8}')
-        && request.resource.data.checkIn.ts == request.time
-        && get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.status == 'active';
-      allow update: if request.auth != null
-        && resource.data.uid == request.auth.uid
-        && request.resource.data.checkIn == resource.data.checkIn
-        && !('checkOut' in resource.data)
-        && request.resource.data.checkOut.ts == request.time;
-      allow delete: if false;
+      allow create, update, delete: if false;
     }
 
     // Pengajuan tidak masuk: hanya karyawan aktif yang dapat membuat pengajuan miliknya.
@@ -149,10 +141,5 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Percobaan gagal (untuk ditinjau HRD)
-    match /attempts/{id} {
-      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
-      allow read, update, delete: if false;
-    }
   }
 }

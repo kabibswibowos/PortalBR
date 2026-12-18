@@ -55,6 +55,10 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class Mode { REGISTER, CHECK_IN, CHECK_OUT }
+private data class PendingLocation(
+    val location: android.location.Location,
+    val distanceM: Double
+)
 private sealed interface Screen {
     data object Loading : Screen
     data object Login : Screen
@@ -101,7 +105,7 @@ private fun AppRoot(activity: Activity) {
     var absenceHistory by remember { mutableStateOf<List<AbsenceRecord>>(emptyList()) }
     var overtimeHistory by remember { mutableStateOf<List<OvertimeRecord>>(emptyList()) }
     var overtimeToday by remember { mutableStateOf<com.google.firebase.firestore.DocumentSnapshot?>(null) }
-    var pendingLoc by remember { mutableStateOf<Pair<android.location.Location, Double>?>(null) }
+    var pendingLoc by remember { mutableStateOf<PendingLocation?>(null) }
     var draft by remember { mutableStateOf(Draft()) }
     var showFaceConsent by remember { mutableStateOf(false) }
     var ktpRaw by remember { mutableStateOf("") }
@@ -213,9 +217,11 @@ private fun AppRoot(activity: Activity) {
         val ktp = ktpImage
         if (ktp == null) { notice = "Foto KTP belum ada. Kembali ke formulir dan pilih atau ambil foto KTP."; return@launch }
         busy = true
+        var uploadedKtpPath: String? = null
         try {
-            val ktpPath = "ktp/${u.uid}.jpg"
+            val ktpPath = "ktp/${u.uid}_${java.util.UUID.randomUUID()}.jpg"
             SupabaseStorage.upload(ktpPath, SupabaseStorage.toJpeg(ktp, 1600, 85))
+            uploadedKtpPath = ktpPath
             Repo.createEmployee(u.uid, mapOf(
                 "name" to NameFmt.title(draft.name.trim()), "email" to (u.email ?: ""), "phone" to draft.phone.trim(),
                 "address" to draft.address.trim(), "birthDate" to (validBirth(draft.birth) ?: draft.birth.trim()),
@@ -229,8 +235,10 @@ private fun AppRoot(activity: Activity) {
             draft = Draft()
             refresh()
             notice = "Pendaftaran berhasil dikirim untuk diperiksa HR. Belum ada data biometrik wajah yang diambil. Tunggu kabar HR mengenai tahap selanjutnya."
-        } catch (e: Exception) { notice = "Pendaftaran gagal dikirim: ${e.message}" }
-        finally { busy = false }
+        } catch (e: Exception) {
+            uploadedKtpPath?.let { path -> try { Repo.cleanupUnreferencedPhoto(path) } catch (_: Exception) { } }
+            notice = "Pendaftaran gagal dikirim. Silakan periksa koneksi dan coba kembali."
+        } finally { busy = false }
     }
 
     fun confirmFaceConsent() = scope.launch {
@@ -251,37 +259,19 @@ private fun AppRoot(activity: Activity) {
     }
 
     fun startAttendance(mode: Mode, emp: Employee) = scope.launch {
-        val t = today
-        if (mode == Mode.CHECK_IN && t?.get("checkIn") != null) { notice = "Anda sudah absen masuk hari ini."; return@launch }
-        if (mode == Mode.CHECK_OUT && t?.get("checkIn") == null) { notice = "Anda belum absen masuk hari ini."; return@launch }
-        if (mode == Mode.CHECK_OUT && t?.get("checkOut") != null) { notice = "Anda sudah absen pulang hari ini."; return@launch }
-        if (mode == Mode.CHECK_IN) {
-            val now = LocalTime.now(Config.ZONE)
-            val minute = now.hour * 60 + now.minute
-            when {
-                minute in (8 * 60 + 6)..(8 * 60 + 30) -> { notice = "Absensi masuk dinonaktifkan pukul 08.06–08.30 WIB. Jika memiliki izin terlambat, absensi dapat dilakukan mulai waktu yang disetujui HRD setelah pukul 08.30."; return@launch }
-                minute >= 8 * 60 + 31 -> {
-                    val permission = try { Repo.approvedLatePermission(emp.uid, LocalDate.now(Config.ZONE).toString()) } catch (_: Exception) { null }
-                    val allowed = permission?.getString("allowedTime") ?: permission?.getString("requestedTime")
-                    val allowedAt = try { allowed?.let { LocalTime.parse(it) } } catch (_: Exception) { null }
-                    if (permission == null || allowedAt == null || now.isBefore(allowedAt)) {
-                        notice = if (permission == null) "Absensi setelah pukul 08.30 hanya dapat dilakukan dengan izin terlambat yang disetujui HRD." else "Absensi baru dapat dilakukan mulai pukul ${allowed ?: "—"} WIB sesuai persetujuan HRD."
-                        return@launch
-                    }
-                }
-                minute in (8 * 60)..(8 * 60 + 5) -> Toast.makeText(ctx, "Peringatan: absensi pada 08.00–08.05 WIB tercatat terlambat.", Toast.LENGTH_LONG).show()
-                minute in (7 * 60 + 56)..(7 * 60 + 59) -> Toast.makeText(ctx, "Peringatan ringan: waktu absensi sudah melewati 07.55 WIB.", Toast.LENGTH_LONG).show()
-            }
-        }
+        // Status masuk/pulang dan jam kerja diputuskan backend memakai tanggal/waktu server.
+        // Pemeriksaan lokal hanya untuk tampilan; tidak dipakai sebagai keputusan akhir.
         if (emp.deviceId.isNotBlank() && emp.deviceId != androidId()) { notice = "Akun ini terdaftar pada perangkat lain. Hubungi HR (${office.hrContact}) untuk memindahkan perangkat."; return@launch }
         busy = true
         try {
-            if (emp.deviceId.isBlank()) { Repo.bindDevice(emp.uid, androidId()); screen = Screen.Home(emp.copy(deviceId = androidId())) }
             office = Repo.office()
             val loc = Geo.currentLocation(ctx)
             guard = SecurityGuard.check(ctx)
             if (!guard.ok) return@launch
             if (loc == null) { notice = "Lokasi belum tersedia. Pastikan GPS aktif lalu coba lagi."; return@launch }
+            val locationAgeMs = ((android.os.SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000L).coerceAtLeast(0L)
+            if (locationAgeMs > 120_000L) { notice = "Data lokasi sudah terlalu lama. Ambil lokasi kembali lalu coba lagi."; return@launch }
+            if (!loc.hasAccuracy() || !loc.accuracy.isFinite() || loc.accuracy <= 0f) { notice = "Akurasi GPS belum tersedia. Coba lagi di area terbuka."; return@launch }
             if (loc.hasAccuracy() && loc.accuracy > office.maxAccuracyM) {
                 notice = "Akurasi GPS rendah (${loc.accuracy.roundToInt()} m). Pindah ke area terbuka lalu coba lagi."; return@launch
             }
@@ -289,7 +279,7 @@ private fun AppRoot(activity: Activity) {
             if (dist > office.radiusM) {
                 notice = "Anda berada ${dist.roundToInt()} m dari kantor. Absensi hanya bisa dalam radius ${office.radiusM.roundToInt()} m."; return@launch
             }
-            pendingLoc = loc to dist
+            pendingLoc = PendingLocation(loc, dist)
             capture = mode
         } catch (e: Exception) { notice = "Gagal mengambil lokasi: ${e.message}" } finally { busy = false }
     }
@@ -310,11 +300,18 @@ private fun AppRoot(activity: Activity) {
                             notice = "Masa pendaftaran wajah dari HR sudah berakhir atau belum dibuka. Periksa kembali status undangan."
                             refresh()
                         } else {
-                            val masterPath = "master/${u.uid}.jpg"
-                            SupabaseStorage.upload(masterPath, SupabaseStorage.toJpeg(r.photo))
-                            Repo.registerFace(u.uid, r.embeddings.flatMap { it.toList() }, masterPath, r.spoofScore.toDouble())
-                            refresh()
-                            notice = "Pendaftaran wajah berhasil. Silakan kembali/temui HR untuk penetapan jabatan dan aktivasi akun."
+                            val masterPath = "master/${u.uid}_${java.util.UUID.randomUUID()}.jpg"
+                            var masterUploaded = false
+                            try {
+                                SupabaseStorage.upload(masterPath, SupabaseStorage.toJpeg(r.photo))
+                                masterUploaded = true
+                                Repo.registerFace(u.uid, r.embeddings.flatMap { it.toList() }, masterPath, r.spoofScore.toDouble())
+                                refresh()
+                                notice = "Pendaftaran wajah berhasil. Silakan kembali/temui HR untuk penetapan jabatan dan aktivasi akun."
+                            } catch (e: Exception) {
+                                if (masterUploaded) try { Repo.cleanupUnreferencedPhoto(masterPath) } catch (_: Exception) { }
+                                throw e
+                            }
                         }
                     }
                 }
@@ -323,10 +320,15 @@ private fun AppRoot(activity: Activity) {
             val s = screen as? Screen.Home ?: return@launch
             val emp = s.emp
             val type = if (mode == Mode.CHECK_IN) "checkIn" else "checkOut"
-            val (loc, dist) = pendingLoc ?: return@launch
+            val pending = pendingLoc ?: return@launch
+            val loc = pending.location
+            val locationAgeMs = ((android.os.SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000L).coerceAtLeast(0L)
+            if (locationAgeMs > 120_000L) {
+                pendingLoc = null
+                notice = "Data lokasi sudah kedaluwarsa saat verifikasi wajah. Silakan ulangi absensi agar lokasi diperbarui."
+                return@launch
+            }
             val best = r.embeddings.maxOf { e -> emp.face.maxOfOrNull { FaceEngine.cosine(e, it) } ?: -1f }
-            val ym = LocalDate.now(Config.ZONE).toString()
-            val tag = ym.replace("-", "")
             val fail: String? = when {
                 r.spoofScore > office.spoofThreshold -> "Gambar wajah terdeteksi tidak asli (foto/layar). Gunakan wajah langsung dan cari tempat lebih terang. (skor ${"%.2f".format(r.spoofScore)}, ambang ${"%.2f".format(office.spoofThreshold)})"
                 r.startSimilarity < 0.5f -> "Verifikasi wajah tidak konsisten. Ulangi dan jangan berganti orang di depan kamera."
@@ -339,21 +341,40 @@ private fun AppRoot(activity: Activity) {
                 notice = fail
                 return@launch
             }
-            val path = "attendance/${ym.take(7)}/${emp.uid}_${tag}_${if (mode == Mode.CHECK_IN) "in" else "out"}.jpg"
-            SupabaseStorage.upload(path, SupabaseStorage.toJpeg(r.photo))
-            val ts = Repo.submit(type, emp, mapOf(
-                "lat" to loc.latitude, "lng" to loc.longitude, "accuracy" to loc.accuracy.toDouble(), "distanceM" to dist,
-                "faceScore" to best.toDouble(), "spoofScore" to r.spoofScore.toDouble(), "photo" to path,
-                "deviceId" to androidId()
-            ))
+            // Foto hanya dikirim setelah verifikasi wajah lolos. Backend memvalidasi ulang
+            // akun, perangkat, GPS, jadwal, skor, dan status absensi sebelum menyimpan foto/data.
+            // Perangkat kosong akan diikat backend secara atomik hanya jika absensi berhasil.
+            val jpeg = SupabaseStorage.toJpeg(r.photo)
+            val ts = Repo.submitAttendance(
+                type = type,
+                emp = emp,
+                lat = loc.latitude,
+                lng = loc.longitude,
+                accuracy = loc.accuracy.toDouble(),
+                locationAgeMs = locationAgeMs,
+                locationTimeMillis = loc.time,
+                faceScore = best.toDouble(),
+                spoofScore = r.spoofScore.toDouble(),
+                startSimilarity = r.startSimilarity.toDouble(),
+                deviceId = androidId(),
+                photoJpeg = jpeg
+            )
+            pendingLoc = null
             Reminders.markDone(ctx, type)
-            loadHome(emp)
+            loadHome((screen as? Screen.Home)?.emp ?: emp)
             notice = if (mode == Mode.CHECK_IN) {
                 val late = Repo.lateMinutes(ts, emp.workStart)
                 if (late > 0) "Absen masuk tercatat pukul ${Repo.fmt(ts)}.\n\nAnda terlambat $late menit. Kebijakan denda keterlambatan akan diinformasikan oleh HRD melalui diskusi."
                 else "Absen masuk tercatat pukul ${Repo.fmt(ts)}. Tepat waktu. Terima kasih!"
             } else "Absen pulang tercatat pukul ${Repo.fmt(ts)}. Sampai jumpa!"
-        } catch (e: Exception) { notice = "Gagal menyimpan: ${e.message}" } finally { busy = false }
+        } catch (e: Exception) {
+            notice = when {
+                e.message.orEmpty().contains("already-exists") -> "Absensi ini sudah tercatat. Perbarui riwayat untuk melihat hasilnya."
+                e.message.orEmpty().contains("failed-precondition") -> e.message?.substringAfterLast(": ") ?: "Absensi belum dapat diproses. Periksa jadwal dan lokasi."
+                e.message.orEmpty().contains("unavailable") || e.message.orEmpty().contains("deadline-exceeded") -> "Koneksi ke server terputus atau terlalu lambat. Periksa riwayat sebelum mencoba lagi agar tidak mengirim absensi ganda."
+                else -> "Absensi belum berhasil dipastikan tersimpan. Periksa riwayat terlebih dahulu atau hubungi HR jika status belum berubah."
+            }
+        } finally { busy = false }
     }
 
     // ---------- Tampilan ----------

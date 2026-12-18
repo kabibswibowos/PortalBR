@@ -6,11 +6,16 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.Source
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.functions.FirebaseFunctions
+import android.util.Base64
+import java.util.Date
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 object Repo {
     private val db get() = FirebaseFirestore.getInstance()
@@ -51,8 +56,12 @@ object Repo {
         }
     }
 
-    suspend fun bindDevice(uid: String, deviceId: String) {
-        withTimeout(20_000) { db.collection("employees").document(uid).update("deviceId", deviceId).await() }
+    suspend fun cleanupUnreferencedPhoto(path: String) {
+        withTimeout(35_000) {
+            FirebaseFunctions.getInstance("asia-southeast1")
+                .getHttpsCallable("cleanupUnreferencedPhoto")
+                .call(mapOf("path" to path)).await()
+        }
     }
 
     fun todayId(uid: String) = "${uid}_${LocalDate.now(Config.ZONE).toString().replace("-", "")}"
@@ -60,17 +69,51 @@ object Repo {
     suspend fun today(uid: String): DocumentSnapshot =
         db.collection("attendance").document(todayId(uid)).get().await()
 
-    /** Simpan absen. Waktu resmi = waktu server Firestore. Mengembalikan timestamp server. */
-    suspend fun submit(type: String, emp: Employee, entry: Map<String, Any?>): Timestamp {
-        val date = LocalDate.now(Config.ZONE).toString()
-        val ref = db.collection("attendance").document(todayId(emp.uid))
-        val e = entry + mapOf("ts" to FieldValue.serverTimestamp(), "clientTime" to System.currentTimeMillis())
-        withTimeout(30_000) {
-            if (type == "checkIn") ref.set(mapOf("uid" to emp.uid, "name" to emp.name, "date" to date, "checkIn" to e)).await()
-            else ref.update("checkOut", e).await()
+    /**
+     * Pengiriman absensi melalui callable Cloud Function. Android tidak lagi menulis
+     * attendance langsung atau mengunggah foto attendance memakai kunci publik.
+     */
+    suspend fun submitAttendance(
+        type: String,
+        emp: Employee,
+        lat: Double,
+        lng: Double,
+        accuracy: Double,
+        locationAgeMs: Long,
+        locationTimeMillis: Long,
+        faceScore: Double,
+        spoofScore: Double,
+        startSimilarity: Double,
+        deviceId: String,
+        photoJpeg: ByteArray
+    ): Timestamp {
+        require(type == "checkIn" || type == "checkOut") { "Jenis absensi tidak valid." }
+        require(photoJpeg.isNotEmpty() && photoJpeg.size <= 2 * 1024 * 1024) { "Ukuran foto absensi tidak valid atau terlalu besar." }
+        val payload = hashMapOf<String, Any>(
+            "type" to type,
+            "lat" to lat,
+            "lng" to lng,
+            "accuracy" to accuracy,
+            "locationAgeMs" to locationAgeMs,
+            "locationTimeMillis" to locationTimeMillis,
+            "requestId" to UUID.nameUUIDFromBytes("${emp.uid}|${type}|${LocalDate.now(Config.ZONE)}".toByteArray()).toString(),
+            "faceScore" to faceScore,
+            "spoofScore" to spoofScore,
+            "startSimilarity" to startSimilarity,
+            "deviceId" to deviceId,
+            "clientTime" to System.currentTimeMillis(),
+            "photoBase64" to Base64.encodeToString(photoJpeg, Base64.NO_WRAP)
+        )
+        val result = withTimeout(130_000) {
+            FirebaseFunctions.getInstance("asia-southeast1")
+                .getHttpsCallable("submitAttendance")
+                .withTimeout(120, TimeUnit.SECONDS)
+                .call(payload).await()
         }
-        val snap = ref.get(Source.SERVER).await()
-        return snap.getTimestamp("$type.ts") ?: Timestamp.now()
+        val data = result.getData() as? Map<*, *> ?: error("Respons server tidak valid.")
+        val millis = (data["timestampMillis"] as? Number)?.toLong()
+            ?: error("Server tidak mengembalikan waktu absensi.")
+        return Timestamp(Date(millis))
     }
 
     suspend fun submitAbsence(uid: String, emp: Employee, startDate: String, endDate: String, reason: String, category: String, photoPath: String?) {
