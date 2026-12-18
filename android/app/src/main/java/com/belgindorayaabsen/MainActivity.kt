@@ -334,11 +334,8 @@ private fun AppRoot(activity: Activity) {
                 else -> null
             }
             if (fail != null) {
-                // Percobaan yang ditolak hanya dicatat di Firestore. Jangan unggah foto
-                // ke Supabase agar percobaan gagal tidak memenuhi kuota Storage.
-                Repo.logAttempt(emp.uid, mapOf("type" to type, "reason" to fail, "faceScore" to best.toDouble(),
-                    "spoofScore" to r.spoofScore.toDouble(), "distanceM" to dist, "photo" to null,
-                    "storageUploaded" to false))
+                // Verifikasi ditolak: tampilkan alasan saja. Foto tidak diunggah
+                // dan tidak dibuatkan dokumen riwayat percobaan.
                 notice = fail
                 return@launch
             }
@@ -356,7 +353,6 @@ private fun AppRoot(activity: Activity) {
                 if (late > 0) "Absen masuk tercatat pukul ${Repo.fmt(ts)}.\n\nAnda terlambat $late menit. Kebijakan denda keterlambatan akan diinformasikan oleh HRD melalui diskusi."
                 else "Absen masuk tercatat pukul ${Repo.fmt(ts)}. Tepat waktu. Terima kasih!"
             } else "Absen pulang tercatat pukul ${Repo.fmt(ts)}. Sampai jumpa!"
-            notice = notice + "\n\n(uji: kecocokan ${"%.2f".format(best)}, spoof ${"%.2f".format(r.spoofScore)})"
         } catch (e: Exception) { notice = "Gagal menyimpan: ${e.message}" } finally { busy = false }
     }
 

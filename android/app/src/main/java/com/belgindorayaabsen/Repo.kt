@@ -73,14 +73,6 @@ object Repo {
         return snap.getTimestamp("$type.ts") ?: Timestamp.now()
     }
 
-    suspend fun logAttempt(uid: String, data: Map<String, Any?>) {
-        try {
-            withTimeout(15_000) {
-                db.collection("attempts").add(data + mapOf("uid" to uid, "ts" to FieldValue.serverTimestamp())).await()
-            }
-        } catch (_: Exception) { }
-    }
-
     suspend fun submitAbsence(uid: String, emp: Employee, startDate: String, endDate: String, reason: String, category: String, photoPath: String?) {
         require(reason.trim().isNotEmpty()) { "Alasan tidak masuk wajib diisi." }
         require(startDate <= endDate) { "Tanggal sampai tidak boleh sebelum tanggal mulai." }
