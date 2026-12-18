@@ -65,3 +65,11 @@ Catatan keamanan dan batasan yang perlu diketahui:
 
 JANGAN hapus/menimpa data Firestore lama. Function memakai ID dokumen attendance yang sama:
 {uid}_{YYYYMMDD}; struktur checkIn/checkOut tetap dipertahankan agar riwayat HR tetap kompatibel.
+
+
+FITUR ID KARYAWAN v1.3.0
+- Cloud Function createEmployeeId dideploy dari proyek HR Portal (folder HR-Portal-BR/functions), bukan dari folder fungsi aplikasi karyawan.
+- Hanya akun hr_admins/{uid} dengan active=true yang dapat membuat ID.
+- ID memakai dua huruf pertama jabatan setelah karakter non-huruf diabaikan, lalu enam digit acak.
+- Registry employee_ids tidak boleh dapat ditulis/dibaca langsung oleh klien.
+- HR Android dan HR Desktop menggunakan registry employee_ids yang sama.

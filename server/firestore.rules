@@ -63,6 +63,11 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Registry ID karyawan hanya dapat diakses backend tepercaya; ID tidak dapat diduplikasi atau dihapus klien.
+    match /employee_ids/{employeeId} {
+      allow read, write: if false;
+    }
+
     // Tombstone penolakan minimal (status/rejectedAt/expiresAt), hanya dapat dibaca pemilik.
     // HR membuat/menghapusnya lewat Admin SDK; klien tidak dapat menulis atau mengenumerasi.
     match /registration_rejections/{uid} {

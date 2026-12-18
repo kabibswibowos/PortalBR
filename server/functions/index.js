@@ -35,6 +35,7 @@ function distanceMeters(lat1, lon1, lat2, lon2) {
   return 6371000 * 2 * Math.asin(Math.sqrt(a));
 }
 
+
 exports.cleanupUnreferencedPhoto = onCall({
   region: 'asia-southeast1',
   timeoutSeconds: 30,

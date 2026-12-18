@@ -39,6 +39,8 @@ data class Employee(
     val workStart: String,       // "08:00"
     val workEnd: String,         // "16:00"
     val deviceId: String,
+    val employeeId: String,
+    val masterPhoto: String,
     val interviewAt: Timestamp?,
     val interviewNote: String,
     val faceEnrollmentUntil: Timestamp?,
@@ -61,6 +63,8 @@ data class Employee(
                 workStart = d.getString("workStart") ?: "08:00",
                 workEnd = d.getString("workEnd") ?: "16:00",
                 deviceId = d.getString("deviceId") ?: "",
+                employeeId = d.getString("employeeId") ?: "",
+                masterPhoto = d.getString("masterPhoto") ?: "",
                 interviewAt = d.getTimestamp("interviewAt"),
                 interviewNote = d.getString("interviewNote") ?: "",
                 faceEnrollmentUntil = d.getTimestamp("faceEnrollmentUntil"),
