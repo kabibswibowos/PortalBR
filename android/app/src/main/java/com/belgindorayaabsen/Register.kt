@@ -32,7 +32,6 @@ import java.time.LocalDate
 /** Isian pendaftaran. Sebagian besar terisi dari pindai KTP. birth berformat dd/MM/yyyy; address = satu kolom 5 baris. */
 internal data class Draft(
     val name: String = "", val phone: String = "", val address: String = "", val birth: String = "",
-    val consent: Boolean = false,
     val nik: String = "", val birthPlace: String = "", val gender: String = "", val religion: String = "",
     val nikConfirmed: Boolean = false
 )
@@ -72,7 +71,7 @@ private fun F(
 @Composable
 internal fun RegisterForm(
     d: Draft, set: (Draft) -> Unit, ktp: Bitmap?, ktpBusy: Boolean, ktpWarnings: List<String>, ktpRaw: String,
-    onKtpPicked: (Bitmap) -> Unit, onNext: () -> Unit, onLogout: () -> Unit
+    onKtpPicked: (Bitmap) -> Unit, onSubmit: () -> Unit, onLogout: () -> Unit
 ) {
     val ctx = LocalContext.current
     var camUri by remember { mutableStateOf<Uri?>(null) }
@@ -134,7 +133,7 @@ internal fun RegisterForm(
                 )
             }
             Text(
-                "Letakkan KTP rata di tempat terang, tanpa silau, seluruh kartu masuk bingkai. Foto KTP dikirim setelah pendaftaran wajah berhasil.",
+                "Letakkan KTP rata di tempat terang, tanpa silau, seluruh kartu masuk bingkai. Foto KTP dikirim bersama formulir untuk diperiksa HR.",
                 color = Muted, style = MaterialTheme.typography.bodySmall
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -207,8 +206,9 @@ internal fun RegisterForm(
                 }
             }
             if (missing.isNotEmpty()) Text("Lengkapi: ${missing.joinToString(", ")}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            Button(onNext, enabled = ok, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = RoundedCornerShape(12.dp)) {
-                Text("Lanjut ke pendaftaran wajah", fontWeight = FontWeight.Bold)
+            Text("Tahap ini hanya mengirim data identitas dan KTP untuk pemeriksaan HR. Persetujuan dan pendaftaran wajah baru diminta jika HR mengundang Anda.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Button(onSubmit, enabled = ok, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = RoundedCornerShape(12.dp)) {
+                Text("Kirim pendaftaran", fontWeight = FontWeight.Bold)
             }
             OutlinedButton(onLogout, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) { Text("Keluar") }
         }

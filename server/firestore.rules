@@ -8,22 +8,66 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Data karyawan: dibuat sekali saat pendaftaran, tidak bisa diubah dari HP
+    // Data awal pendaftaran hanya identitas/KTP. HRD mengubah status/jadwal/gate melalui Admin SDK.
     match /employees/{uid} {
       allow read: if request.auth != null && request.auth.uid == uid;
       allow create: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'name', 'email', 'phone', 'address', 'birthDate', 'nik', 'birthPlace', 'gender',
+          'religion', 'nikConfirmedMismatch', 'ktpPhoto', 'position', 'status',
+          'workStart', 'workEnd', 'deviceId'
+        ])
         && request.resource.data.status == 'pending'
         && request.resource.data.position == ''
-        && request.resource.data.faceEmbedding is list
-        && request.resource.data.faceEmbedding.size() == 576
         && request.resource.data.nik is string
         && request.resource.data.nik.matches('[0-9]{16}')
-        && request.resource.data.ktpPhoto is string;
-      // Hanya boleh mengikat perangkat bila HRD sudah mereset (deviceId kosong)
-      allow update: if request.auth != null && request.auth.uid == uid
-        && resource.data.deviceId == ''
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId']);
+        && request.resource.data.name is string
+        && request.resource.data.email is string
+        && request.resource.data.phone is string
+        && request.resource.data.address is string
+        && request.resource.data.birthDate is string
+        && request.resource.data.birthPlace is string
+        && request.resource.data.gender is string
+        && request.resource.data.religion is string
+        && request.resource.data.nikConfirmedMismatch is bool
+        && request.resource.data.ktpPhoto is string
+        && request.resource.data.workStart is string
+        && request.resource.data.workEnd is string
+        && request.resource.data.deviceId is string;
+      // Device-bind legacy tetap berlaku. Kandidat invited hanya dapat melengkapi biometrik
+      // ketika HR membuka gate faceEnrollmentUntil; semua perubahan HR tetap via Admin SDK.
+      allow update: if request.auth != null && request.auth.uid == uid && (
+        (resource.data.deviceId == ''
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId']))
+        ||
+        (resource.data.status == 'invited'
+          && resource.data.faceEnrollmentUntil is timestamp
+          && resource.data.faceEnrollmentUntil > request.time
+          && request.resource.data.status == 'face_ready'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'faceEmbedding', 'masterPhoto', 'faceConsentAt',
+            'faceConsentVersion', 'faceRegisteredAt', 'spoofScoreAtRegister'
+          ])
+          && request.resource.data.diff(resource.data).affectedKeys().hasAll([
+            'status', 'faceEmbedding', 'masterPhoto', 'faceConsentAt',
+            'faceConsentVersion', 'faceRegisteredAt', 'spoofScoreAtRegister'
+          ])
+          && request.resource.data.faceEmbedding is list
+          && request.resource.data.faceEmbedding.size() == 576
+          && request.resource.data.masterPhoto is string
+          && request.resource.data.faceConsentAt == request.time
+          && request.resource.data.faceConsentVersion is string
+          && request.resource.data.faceRegisteredAt == request.time
+          && request.resource.data.spoofScoreAtRegister is number)
+      );
       allow delete: if false;
+    }
+
+    // Tombstone penolakan minimal (status/rejectedAt/expiresAt), hanya dapat dibaca pemilik.
+    // HR membuat/menghapusnya lewat Admin SDK; klien tidak dapat menulis atau mengenumerasi.
+    match /registration_rejections/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
     }
 
     // Absensi: waktu wajib waktu server, hanya akun aktif, hanya milik sendiri

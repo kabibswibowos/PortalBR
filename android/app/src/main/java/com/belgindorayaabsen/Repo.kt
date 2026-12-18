@@ -21,12 +21,34 @@ object Repo {
     } catch (e: Exception) { OfficeConfig() }
 
     suspend fun employee(uid: String): Employee? {
-        val d = db.collection("employees").document(uid).get().await()
+        val d = db.collection("employees").document(uid).get(Source.SERVER).await()
         return if (d.exists()) Employee.from(d) else null
+    }
+
+    /** Rejection marker intentionally contains only status and retention timestamps. */
+    suspend fun registrationRejection(uid: String): RegistrationRejection? {
+        val d = db.collection("registration_rejections").document(uid).get(Source.SERVER).await()
+        return if (d.exists()) RegistrationRejection.from(d) else null
     }
 
     suspend fun createEmployee(uid: String, data: Map<String, Any?>) {
         withTimeout(30_000) { db.collection("employees").document(uid).set(data).await() }
+    }
+
+    /** HR's two-hour gate is enforced again by Firestore Rules when this update is committed. */
+    suspend fun registerFace(uid: String, embedding: List<Float>, masterPhoto: String, spoofScore: Double) {
+        require(embedding.size == Employee.DIM * 3) { "Templat wajah tidak lengkap." }
+        withTimeout(30_000) {
+            db.collection("employees").document(uid).update(mapOf(
+                "status" to "face_ready",
+                "faceEmbedding" to embedding,
+                "masterPhoto" to masterPhoto,
+                "faceConsentAt" to FieldValue.serverTimestamp(),
+                "faceConsentVersion" to Consent.VERSION,
+                "faceRegisteredAt" to FieldValue.serverTimestamp(),
+                "spoofScoreAtRegister" to spoofScore
+            )).await()
+        }
     }
 
     suspend fun bindDevice(uid: String, deviceId: String) {

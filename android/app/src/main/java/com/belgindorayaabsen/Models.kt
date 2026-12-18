@@ -1,6 +1,7 @@
 package com.belgindorayaabsen
 
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.Timestamp
 
 /** Pengaturan kantor, diubah HRD dari aplikasi desktop (koleksi config/office). */
 data class OfficeConfig(
@@ -34,10 +35,13 @@ data class Employee(
     val email: String,
     val phone: String,
     val position: String,
-    val status: String,          // pending | active | inactive
+    val status: String,          // pending | invited | face_ready | active | inactive
     val workStart: String,       // "08:00"
     val workEnd: String,         // "16:00"
     val deviceId: String,
+    val interviewAt: Timestamp?,
+    val interviewNote: String,
+    val faceEnrollmentUntil: Timestamp?,
     val face: List<FloatArray>   // beberapa template wajah (192 dimensi)
 ) {
     val active get() = status == "active" && position.isNotBlank()
@@ -57,6 +61,9 @@ data class Employee(
                 workStart = d.getString("workStart") ?: "08:00",
                 workEnd = d.getString("workEnd") ?: "16:00",
                 deviceId = d.getString("deviceId") ?: "",
+                interviewAt = d.getTimestamp("interviewAt"),
+                interviewNote = d.getString("interviewNote") ?: "",
+                faceEnrollmentUntil = d.getTimestamp("faceEnrollmentUntil"),
                 face = templates
             )
         }
@@ -73,6 +80,21 @@ data class OvertimeRecord(
     val id: String, val date: String, val startTime: String?, val endTime: String?,
     val reason: String, val status: String, val durationMinutes: Int
 )
+
+/** Tombstone minimal untuk pendaftaran yang ditolak; tidak memuat data pribadi. */
+data class RegistrationRejection(
+    val status: String,
+    val rejectedAt: Timestamp?,
+    val expiresAt: Timestamp?
+) {
+    companion object {
+        fun from(d: DocumentSnapshot) = RegistrationRejection(
+            status = d.getString("status") ?: "rejected",
+            rejectedAt = d.getTimestamp("rejectedAt"),
+            expiresAt = d.getTimestamp("expiresAt")
+        )
+    }
+}
 
 /** Format nama: huruf pertama tiap kata kapital, sisanya kecil (Kabib Wibowo). */
 object NameFmt {

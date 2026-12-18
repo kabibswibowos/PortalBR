@@ -43,6 +43,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -58,6 +60,9 @@ private sealed interface Screen {
     data object Login : Screen
     data object Register : Screen
     data class Pending(val emp: Employee) : Screen
+    data class Invited(val emp: Employee) : Screen
+    data class FaceReady(val emp: Employee) : Screen
+    data class Rejected(val rejection: RegistrationRejection) : Screen
     data class Home(val emp: Employee) : Screen
 }
 
@@ -98,7 +103,7 @@ private fun AppRoot(activity: Activity) {
     var overtimeToday by remember { mutableStateOf<com.google.firebase.firestore.DocumentSnapshot?>(null) }
     var pendingLoc by remember { mutableStateOf<Pair<android.location.Location, Double>?>(null) }
     var draft by remember { mutableStateOf(Draft()) }
-    var showAgreement by remember { mutableStateOf(false) }
+    var showFaceConsent by remember { mutableStateOf(false) }
     var ktpRaw by remember { mutableStateOf("") }
     var ktpImage by remember { mutableStateOf<Bitmap?>(null) }
     var ktpBusy by remember { mutableStateOf(false) }
@@ -146,16 +151,39 @@ private fun AppRoot(activity: Activity) {
         if (u == null) { screen = Screen.Login; return }
         try {
             office = Repo.office()
+            val rejection = Repo.registrationRejection(u.uid)
+            if (rejection != null) {
+                val expiry = rejection.expiresAt?.toDate()?.time
+                if (expiry == null || expiry > System.currentTimeMillis()) {
+                    screen = Screen.Rejected(rejection)
+                    return
+                }
+                // Tombstone kadaluarsa tidak menahan pendaftaran ulang; HR menghapus profil saat menolak.
+                // Jika pendaftaran baru sudah berhasil dibuat, tetap muat status profil barunya di bawah.
+            }
             val e = Repo.employee(u.uid)
             Reminders.setUid(ctx, u.uid)
             when {
                 e == null -> { draft = draft.copy(name = draft.name.ifBlank { u.displayName ?: "" }); screen = Screen.Register }
+                e.status == "pending" -> screen = Screen.Pending(e)
+                e.status == "invited" -> screen = Screen.Invited(e)
+                e.status == "face_ready" -> screen = Screen.FaceReady(e)
                 !e.active -> screen = Screen.Pending(e)
                 else -> { Reminders.saveSchedule(ctx, e.workStart, e.workEnd); loadHome(e); screen = Screen.Home(e) }
             }
         } catch (e: Exception) { notice = "Gagal memuat data: ${e.message}"; screen = Screen.Login }
     }
     LaunchedEffect(Unit) { refresh() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { refresh() } }
+    LaunchedEffect(screen) {
+        if (screen is Screen.Pending || screen is Screen.Invited || screen is Screen.FaceReady || screen is Screen.Rejected) {
+            while (true) {
+                delay(30_000)
+                if (screen is Screen.Pending || screen is Screen.Invited || screen is Screen.FaceReady || screen is Screen.Rejected) refresh()
+                else break
+            }
+        }
+    }
 
     fun androidId() = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: ""
 
@@ -178,6 +206,48 @@ private fun AppRoot(activity: Activity) {
             } else notice = "Jenis kredensial tidak didukung."
         } catch (e: Exception) { notice = "Login Google gagal: ${e.message}" }
         busy = false
+    }
+
+    fun submitRegistration() = scope.launch {
+        val u = Repo.user ?: return@launch
+        val ktp = ktpImage
+        if (ktp == null) { notice = "Foto KTP belum ada. Kembali ke formulir dan pilih atau ambil foto KTP."; return@launch }
+        busy = true
+        try {
+            val ktpPath = "ktp/${u.uid}.jpg"
+            SupabaseStorage.upload(ktpPath, SupabaseStorage.toJpeg(ktp, 1600, 85))
+            Repo.createEmployee(u.uid, mapOf(
+                "name" to NameFmt.title(draft.name.trim()), "email" to (u.email ?: ""), "phone" to draft.phone.trim(),
+                "address" to draft.address.trim(), "birthDate" to (validBirth(draft.birth) ?: draft.birth.trim()),
+                "nik" to draft.nik.trim(), "birthPlace" to draft.birthPlace.trim(), "gender" to draft.gender,
+                "religion" to draft.religion.trim(), "nikConfirmedMismatch" to draft.nikConfirmed,
+                "ktpPhoto" to ktpPath, "position" to "", "status" to "pending",
+                "workStart" to "08:00", "workEnd" to "16:00", "deviceId" to androidId()
+            ))
+            ktpImage = null
+            ktpRaw = ""
+            draft = Draft()
+            refresh()
+            notice = "Pendaftaran berhasil dikirim untuk diperiksa HR. Belum ada data biometrik wajah yang diambil. Tunggu kabar HR mengenai tahap selanjutnya."
+        } catch (e: Exception) { notice = "Pendaftaran gagal dikirim: ${e.message}" }
+        finally { busy = false }
+    }
+
+    fun confirmFaceConsent() = scope.launch {
+        showFaceConsent = false
+        val uid = Repo.user?.uid ?: return@launch
+        busy = true
+        try {
+            val latest = Repo.employee(uid)
+            val until = latest?.faceEnrollmentUntil?.toDate()?.time ?: 0L
+            if (latest?.status == "invited" && until > System.currentTimeMillis()) {
+                capture = Mode.REGISTER
+            } else {
+                notice = "Jendela pendaftaran wajah dari HR tidak lagi aktif. Hubungi HR untuk membuka kembali."
+                refresh()
+            }
+        } catch (e: Exception) { notice = "Gagal memeriksa undangan: ${e.message}" }
+        finally { busy = false }
     }
 
     fun startAttendance(mode: Mode, emp: Employee) = scope.launch {
@@ -233,27 +303,19 @@ private fun AppRoot(activity: Activity) {
                 val minPair = r.embeddings.flatMapIndexed { i, a -> r.embeddings.drop(i + 1).map { FaceEngine.cosine(a, it) } }.minOrNull() ?: 1f
                 when {
                     r.startSimilarity < 0.5f || minPair < 0.7f -> notice = "Wajah tidak konsisten selama pengambilan. Ulangi pendaftaran wajah."
-                    ktpImage == null -> notice = "Foto KTP belum ada. Kembali ke formulir dan foto KTP Anda."
                     else -> {
-                        val ktp = ktpImage!!
-                        SupabaseStorage.upload("master/${u.uid}.jpg", SupabaseStorage.toJpeg(r.photo))
-                        SupabaseStorage.upload("ktp/${u.uid}.jpg", SupabaseStorage.toJpeg(ktp, 1600, 85))
-                        Repo.createEmployee(u.uid, mapOf(
-                            "name" to NameFmt.title(draft.name.trim()), "email" to (u.email ?: ""), "phone" to draft.phone.trim(),
-                            "address" to draft.address.trim(), "birthDate" to (validBirth(draft.birth) ?: draft.birth.trim()),
-                            "nik" to draft.nik.trim(), "birthPlace" to draft.birthPlace.trim(), "gender" to draft.gender,
-                            "religion" to draft.religion.trim(), "nikConfirmedMismatch" to draft.nikConfirmed,
-                            "ktpPhoto" to "ktp/${u.uid}.jpg",
-                            "position" to "", "status" to "pending", "workStart" to "08:00", "workEnd" to "16:00",
-                            "deviceId" to androidId(), "faceEmbedding" to r.embeddings.flatMap { it.toList() },
-                            "masterPhoto" to "master/${u.uid}.jpg", "consentAt" to System.currentTimeMillis(),
-                            "consentVersion" to Consent.VERSION, "spoofScoreAtRegister" to r.spoofScore.toDouble()
-                        ))
-                        ktpImage = null
-                        ktpRaw = ""
-                        draft = Draft()
-                        refresh()
-                        notice = "Pendaftaran berhasil dikirim untuk diperiksa HR.\n\nTunggu informasi selanjutnya melalui email atau nomor WhatsApp yang Anda daftarkan."
+                        val current = Repo.employee(u.uid)
+                        val gate = current?.faceEnrollmentUntil?.toDate()?.time ?: 0L
+                        if (current?.status != "invited" || gate <= System.currentTimeMillis()) {
+                            notice = "Masa pendaftaran wajah dari HR sudah berakhir atau belum dibuka. Periksa kembali status undangan."
+                            refresh()
+                        } else {
+                            val masterPath = "master/${u.uid}.jpg"
+                            SupabaseStorage.upload(masterPath, SupabaseStorage.toJpeg(r.photo))
+                            Repo.registerFace(u.uid, r.embeddings.flatMap { it.toList() }, masterPath, r.spoofScore.toDouble())
+                            refresh()
+                            notice = "Pendaftaran wajah berhasil. Silakan kembali/temui HR untuk penetapan jabatan dan aktivasi akun."
+                        }
                     }
                 }
                 return@launch
@@ -319,12 +381,19 @@ private fun AppRoot(activity: Activity) {
         when (val s = screen) {
             Screen.Loading -> Centered("Memuat...", "") { CircularProgressIndicator() }
             Screen.Login -> LoginScreen(busy = busy, onLogin = { googleSignIn() })
-            Screen.Register -> if (showAgreement) AgreementScreen(office.hrContact,
-                onAccept = { draft = draft.copy(consent = true); showAgreement = false; capture = Mode.REGISTER },
-                onBack = { showAgreement = false })
-            else RegisterForm(draft, { draft = it }, ktpImage, ktpBusy, ktpWarnings, ktpRaw, { b -> onKtpPicked(b) },
-                onNext = { showAgreement = true }, onLogout = { signOut() })
-            is Screen.Pending -> PendingScreen(emp = s.emp, contact = office.hrContact, busy = busy, onRefresh = { scope.launch { busy = true; refresh(); busy = false } }, onLogout = { signOut() })
+            Screen.Register -> RegisterForm(draft, { draft = it }, ktpImage, ktpBusy, ktpWarnings, ktpRaw, { b -> onKtpPicked(b) },
+                onSubmit = { submitRegistration() }, onLogout = { signOut() })
+            is Screen.Pending -> PendingScreen(contact = office.hrContact, busy = busy,
+                onRefresh = { scope.launch { busy = true; refresh(); busy = false } }, onLogout = { signOut() })
+            is Screen.Invited -> if (showFaceConsent) AgreementScreen(office.hrContact,
+                onAccept = { confirmFaceConsent() }, onBack = { showFaceConsent = false })
+            else InvitationScreen(s.emp, office.hrContact, busy,
+                onEnroll = { showFaceConsent = true },
+                onRefresh = { scope.launch { busy = true; refresh(); busy = false } }, onLogout = { signOut() })
+            is Screen.FaceReady -> FaceReadyScreen(office.hrContact, busy,
+                onRefresh = { scope.launch { busy = true; refresh(); busy = false } }, onLogout = { signOut() })
+            is Screen.Rejected -> RejectedScreen(s.rejection, busy,
+                onRefresh = { scope.launch { busy = true; refresh(); busy = false } }, onLogout = { signOut() })
             is Screen.Home -> HomeScreen(s.emp, today, history, absenceHistory, overtimeHistory, overtimeToday,
                 onIn = { startAttendance(Mode.CHECK_IN, s.emp) }, onOut = { startAttendance(Mode.CHECK_OUT, s.emp) },
                 onStartOvertime = { reason -> scope.launch {
@@ -440,24 +509,79 @@ private fun LoginScreen(busy: Boolean, onLogin: () -> Unit) {
 }
 
 @Composable
-private fun PendingScreen(emp: Employee, contact: String, busy: Boolean, onRefresh: () -> Unit, onLogout: () -> Unit) {
+private fun PendingScreen(contact: String, busy: Boolean, onRefresh: () -> Unit, onLogout: () -> Unit) {
+    CandidateStatusPage("MENUNGGU", "Pendaftaran diterima", "Data diri dan foto KTP sudah dikirim untuk diperiksa HR. Pada tahap ini belum diambil foto wajah atau data biometrik.", contact, busy, onRefresh, onLogout) {
+        Text("HR akan menghubungi Anda jika mengundang interview. Periksa status kembali nanti; aplikasi juga memperbarui status otomatis saat tetap terbuka.", color = Muted)
+    }
+}
+
+@Composable
+private fun InvitationScreen(emp: Employee, contact: String, busy: Boolean, onEnroll: () -> Unit, onRefresh: () -> Unit, onLogout: () -> Unit) {
+    val until = emp.faceEnrollmentUntil?.toDate()?.time ?: 0L
+    val gateOpen = until > System.currentTimeMillis()
+    CandidateStatusPage("UNDANGAN INTERVIEW", "Anda diundang", "${invitationLabel(emp)}\n\nPersiapkan diri dan hadir sesuai jadwal yang diberikan HR.", contact, busy, onRefresh, onLogout) {
+        HorizontalDivider(color = Line)
+        Text(if (gateOpen) "Pendaftaran wajah dibuka HR hingga ${formatLocalDateTime(emp.faceEnrollmentUntil)}." else "Pendaftaran wajah belum dibuka HR atau jendela dua jamnya sudah berakhir.", color = Muted)
+        if (gateOpen) Button(onEnroll, modifier = Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Lanjut ke persetujuan dan pendaftaran wajah", fontWeight = FontWeight.Bold) }
+        else Text("Jika jendela pendaftaran telah berakhir, hubungi HR untuk membukanya kembali.", color = Ink, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun FaceReadyScreen(contact: String, busy: Boolean, onRefresh: () -> Unit, onLogout: () -> Unit) {
+    CandidateStatusPage("WAJAH TEREGISTRASI", "Silakan kembali ke HR", "Pendaftaran wajah berhasil diterima. Akun Anda belum aktif dan belum dapat digunakan untuk absensi.", contact, busy, onRefresh, onLogout) {
+        Text("HR akan meninjau data, menetapkan jabatan, dan mengaktifkan akun. Silakan kembali/temui HR untuk melanjutkan tahap tersebut.", color = Muted)
+    }
+}
+
+@Composable
+private fun RejectedScreen(rejection: RegistrationRejection, busy: Boolean, onRefresh: () -> Unit, onLogout: () -> Unit) {
+    val expiry = rejection.expiresAt?.toDate()?.let { formatDate(it.time) } ?: "belum tersedia"
+    CandidateStatusPage("PENDAFTARAN DITOLAK", "Status pendaftaran: ditolak", "HR telah menolak pendaftaran ini. Silakan hubungi HR jika memerlukan informasi lebih lanjut.", "", busy, onRefresh, onLogout) {
+        Text("Pendaftaran ulang tersedia setelah: $expiry", color = Muted)
+        Text("Data identitas/KTP pendaftaran sebelumnya telah dihapus oleh HR.", color = Muted, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun CandidateStatusPage(
+    label: String, title: String, message: String, contact: String, busy: Boolean,
+    onRefresh: () -> Unit, onLogout: () -> Unit, extra: @Composable ColumnScope.() -> Unit
+) {
     PageShell {
         BrandHeader()
         Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                Surface(color = AmberPale, shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)) { Text("MENUNGGU PERSETUJUAN", Modifier.padding(horizontal = 12.dp, vertical = 7.dp), color = androidx.compose.ui.graphics.Color(0xFF9A6700), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
-                Text("Pendaftaran diterima", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Terima kasih, ${emp.name}. Data dan pendaftaran wajah Anda sudah dikirim ke HR.", color = Muted)
-                HorizontalDivider(color = Line)
-                Text("Apa selanjutnya?", color = Navy, fontWeight = FontWeight.Bold)
-                Text("HR akan memeriksa pengajuan, menentukan jabatan, lalu mengaktifkan akun. Setelah aktif, menu absensi harian akan terbuka.", color = Muted)
-                Text("Kontak HR: $contact", color = Ink, fontWeight = FontWeight.Medium)
+                Surface(color = AmberPale, shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)) { Text(label, Modifier.padding(horizontal = 12.dp, vertical = 7.dp), color = androidx.compose.ui.graphics.Color(0xFF9A6700), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
+                Text(title, color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(message, color = Muted)
+                extra()
+                if (contact.isNotBlank()) Text("Kontak HR: $contact", color = Ink, fontWeight = FontWeight.Medium)
                 Button(onClick = onRefresh, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text(if (busy) "Memeriksa..." else "Periksa status pendaftaran") }
                 OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Keluar", color = Navy) }
             }
         }
     }
 }
+
+private fun invitationLabel(emp: Employee): String {
+    val time = emp.interviewAt?.let { formatLocalDateTime(it) } ?: "jadwal belum ditentukan"
+    val note = emp.interviewNote.trim().ifBlank { "lokasi/catatan akan diinformasikan HR" }
+    return "Diundang interview: $time, $note"
+}
+
+private fun formatLocalDateTime(timestamp: com.google.firebase.Timestamp?): String =
+    timestamp?.let { formatTimestamp(it.toDate().time) } ?: "belum ditentukan"
+
+private fun formatTimestamp(epochMillis: Long): String = try {
+    val fmt = DateTimeFormatter.ofPattern("EEEE, dd MMM, HH.mm", Locale("id", "ID"))
+    NameFmt.title(java.time.Instant.ofEpochMilli(epochMillis).atZone(Config.ZONE).format(fmt))
+} catch (_: Exception) { "jadwal belum tersedia" }
+
+private fun formatDate(epochMillis: Long): String = try {
+    val fmt = DateTimeFormatter.ofPattern("dd MMMM yyyy", Locale("id", "ID"))
+    NameFmt.title(java.time.Instant.ofEpochMilli(epochMillis).atZone(Config.ZONE).format(fmt))
+} catch (_: Exception) { "tanggal belum tersedia" }
 
 @Composable
 private fun Centered(title: String, body: String, content: @Composable ColumnScope.() -> Unit = {}) {
