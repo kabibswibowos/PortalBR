@@ -108,6 +108,15 @@ private fun AppRoot(activity: Activity) {
     var capture by remember { mutableStateOf<Mode?>(null) }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var floatingNotice by remember { mutableStateOf<String?>(null) }
+    val floatingSnackbar = remember { SnackbarHostState() }
+    LaunchedEffect(floatingNotice) {
+        val message = floatingNotice
+        if (message != null) {
+            floatingSnackbar.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Long)
+            floatingNotice = null
+        }
+    }
     var today by remember { mutableStateOf<com.google.firebase.firestore.DocumentSnapshot?>(null) }
     var history by remember { mutableStateOf<List<DayRecord>>(emptyList()) }
     var absenceHistory by remember { mutableStateOf<List<AbsenceRecord>>(emptyList()) }
@@ -286,15 +295,13 @@ private fun AppRoot(activity: Activity) {
     fun onCaptured(mode: Mode, r: CaptureResult) = scope.launch {
         capture = null
         busy = true
-        // Simpan referensi karyawan di luar blok try agar tetap tersedia
-        // saat catch memeriksa apakah absensi sebenarnya sudah tersimpan.
-        var recoveryEmployee = (screen as? Screen.Home)?.emp
+        val homeEmp = (screen as? Screen.Home)?.emp
         try {
             val u = Repo.user ?: return@launch
             if (mode == Mode.REGISTER) {
                 val minPair = r.embeddings.flatMapIndexed { i, a -> r.embeddings.drop(i + 1).map { FaceEngine.cosine(a, it) } }.minOrNull() ?: 1f
                 when {
-                    r.startSimilarity < 0.5f || minPair < 0.7f -> notice = "Wajah tidak konsisten selama pengambilan. Ulangi pendaftaran wajah."
+                    r.startSimilarity < 0.5f || minPair < 0.7f -> floatingNotice = "Pengambilan gambar gagal, wajah kurang jelas."
                     else -> {
                         val current = Repo.employee(u.uid)
                         val gate = current?.faceEnrollmentUntil?.toDate()?.time ?: 0L
@@ -321,7 +328,6 @@ private fun AppRoot(activity: Activity) {
             }
             val s = screen as? Screen.Home ?: return@launch
             val emp = s.emp
-            recoveryEmployee = emp
             val type = if (mode == Mode.CHECK_IN) "checkIn" else "checkOut"
             val pending = pendingLoc ?: return@launch
             val loc = pending.location
@@ -333,15 +339,15 @@ private fun AppRoot(activity: Activity) {
             }
             val best = r.embeddings.maxOf { e -> emp.face.maxOfOrNull { FaceEngine.cosine(e, it) } ?: -1f }
             val fail: String? = when {
-                r.spoofScore > office.spoofThreshold -> "Gambar wajah terdeteksi tidak asli (foto/layar). Gunakan wajah langsung dan cari tempat lebih terang. (skor ${"%.2f".format(r.spoofScore)}, ambang ${"%.2f".format(office.spoofThreshold)})"
-                r.startSimilarity < 0.5f -> "Verifikasi wajah tidak konsisten. Ulangi dan jangan berganti orang di depan kamera."
-                best < office.faceThreshold -> "Wajah tidak cocok dengan data terdaftar. Cari tempat lebih terang, lepas masker/kacamata/topi, lalu coba lagi. (kecocokan ${"%.2f".format(best)}, ambang ${"%.2f".format(office.faceThreshold)})"
+                r.spoofScore > office.spoofThreshold -> "Pengambilan gambar gagal, wajah kurang jelas."
+                r.startSimilarity < 0.5f -> "Pengambilan gambar gagal, wajah kurang jelas."
+                best < office.faceThreshold -> "Pengambilan gambar gagal, wajah kurang jelas."
                 else -> null
             }
             if (fail != null) {
                 // Verifikasi ditolak: tampilkan alasan saja. Foto tidak diunggah
                 // dan tidak dibuatkan dokumen riwayat percobaan.
-                notice = fail
+                floatingNotice = fail
                 return@launch
             }
             // Foto hanya dikirim setelah verifikasi wajah lolos. Backend memvalidasi ulang
@@ -371,33 +377,34 @@ private fun AppRoot(activity: Activity) {
                 else "Absen masuk tercatat pukul ${Repo.fmt(ts)}. Tepat waktu. Terima kasih!"
             } else "Absen pulang tercatat pukul ${Repo.fmt(ts)}. Sampai jumpa!"
         } catch (e: Exception) {
-            // Setelah respons callable gagal, periksa dokumen attendance dari SERVER
-            // sebelum menampilkan kegagalan atau mengizinkan pengguna mencoba lagi.
-            val latest = try {
-                recoveryEmployee?.let { Repo.todayServer(it.uid) }
-            } catch (_: Exception) { null }
-            val savedAt = when (mode) {
-                Mode.CHECK_IN -> latest?.getTimestamp("checkIn.ts")
-                Mode.CHECK_OUT -> latest?.getTimestamp("checkOut.ts")
-                else -> null
-            }
-            if (latest != null) today = latest
-            if (savedAt != null) {
-                notice = if (mode == Mode.CHECK_IN) {
-                    "Absen masuk ternyata sudah tersimpan pukul ${Repo.fmt(savedAt)}. Riwayat telah diperbarui."
-                } else {
-                    "Absen pulang ternyata sudah tersimpan pukul ${Repo.fmt(savedAt)}. Riwayat telah diperbarui."
+            if (mode == Mode.REGISTER) {
+                notice = "Pendaftaran wajah gagal: ${e.message ?: "silakan coba kembali."}"
+            } else if (homeEmp != null) {
+                // Periksa dokumen attendance dari SERVER sebelum meminta pengguna mencoba lagi.
+                val latest = try { Repo.todayServer(homeEmp.uid) } catch (_: Exception) { null }
+                val savedAt = when (mode) {
+                    Mode.CHECK_IN -> latest?.getTimestamp("checkIn.ts")
+                    Mode.CHECK_OUT -> latest?.getTimestamp("checkOut.ts")
+                    else -> null
                 }
-                recoveryEmployee?.let { employee ->
-                    try { history = Repo.history(employee.uid, employee) } catch (_: Exception) { }
+                if (latest != null) today = latest
+                if (savedAt != null) {
+                    notice = if (mode == Mode.CHECK_IN) {
+                        "Absen masuk ternyata sudah tersimpan pukul ${Repo.fmt(savedAt)}. Riwayat telah diperbarui."
+                    } else {
+                        "Absen pulang ternyata sudah tersimpan pukul ${Repo.fmt(savedAt)}. Riwayat telah diperbarui."
+                    }
+                    try { history = Repo.history(homeEmp.uid, homeEmp) } catch (_: Exception) { }
+                } else {
+                    val serverMessage = (e as? FirebaseFunctionsException)?.message
+                        ?.substringAfter(": ")?.takeIf { it.isNotBlank() }
+                    notice = when (e) {
+                        is FirebaseFunctionsException -> "Absensi ditolak/gagal diproses oleh server (${e.code.name}): ${serverMessage ?: "Tidak ada keterangan dari server."}"
+                        else -> "Gagal mengirim absensi (${e.javaClass.simpleName}): ${e.message ?: "Tidak ada keterangan error."}. Riwayat server belum menunjukkan absensi tersimpan. Periksa koneksi sebelum mencoba lagi."
+                    }
                 }
             } else {
-                val serverMessage = (e as? FirebaseFunctionsException)?.message
-                    ?.substringAfter(": ")?.takeIf { it.isNotBlank() }
-                notice = when (e) {
-                    is FirebaseFunctionsException -> "Absensi ditolak/gagal diproses oleh server (${e.code.name}): ${serverMessage ?: "Tidak ada keterangan dari server."}"
-                    else -> "Gagal mengirim absensi (${e.javaClass.simpleName}): ${e.message ?: "Tidak ada keterangan error."}. Riwayat server belum menunjukkan absensi tersimpan. Periksa koneksi sebelum mencoba lagi."
-                }
+                notice = "Verifikasi gagal: ${e.message ?: "silakan coba kembali."}"
             }
         } finally { busy = false }
     }
@@ -480,6 +487,13 @@ private fun AppRoot(activity: Activity) {
                 } }, onLogout = { signOut() })
         }
         if (busy) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        SnackbarHost(
+            hostState = floatingSnackbar,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 20.dp)
+        )
     }
     notice?.let { AlertDialog(onDismissRequest = { notice = null }, confirmButton = { TextButton({ notice = null }) { Text("OK") } }, text = { Text(it) }) }
 }

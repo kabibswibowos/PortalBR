@@ -24,7 +24,7 @@ class FaceEngine(ctx: Context) {
         FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-            .setMinFaceSize(0.25f)
+            .setMinFaceSize(0.18f)
             .build()
     )
 

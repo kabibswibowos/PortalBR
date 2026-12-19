@@ -65,7 +65,7 @@ class LivenessAnalyzer(
     private fun handle(bmp: Bitmap, faces: List<Face>) {
         if (faces.size != 1) {
             stable = 0
-            onMessage(if (faces.isEmpty()) "Wajah tidak terdeteksi. Hadapkan wajah ke kamera" else "Hanya satu wajah yang boleh terlihat")
+            onMessage("Pengambilan gambar gagal, wajah kurang jelas.")
             return
         }
         val f = faces[0]
@@ -73,10 +73,9 @@ class LivenessAnalyzer(
         val luma = engine.luma(crop)
         val ratio = f.boundingBox.width().toFloat() / bmp.width
         when {
-            luma < 70 -> { stable = 0; onMessage("Terlalu gelap. Cari tempat yang lebih terang"); return }
-            luma > 215 -> { stable = 0; onMessage("Terlalu silau. Hindari cahaya langsung ke wajah"); return }
-            ratio < 0.35f -> { stable = 0; onMessage("Dekatkan wajah ke kamera"); return }
-            ratio > 0.85f -> { stable = 0; onMessage("Jauhkan sedikit wajah dari kamera"); return }
+            luma < 70 -> { stable = 0; onMessage("Cahaya terlalu gelap, coba pindah ke tempat yang lebih terang."); return }
+            luma > 215 -> { stable = 0; onMessage("Pengambilan gambar gagal, wajah kurang jelas."); return }
+            ratio < 0.28f || ratio > 0.85f -> { stable = 0; onMessage("Pengambilan gambar gagal, wajah kurang jelas."); return }
         }
         val yaw = f.headEulerAngleY
         val pitch = f.headEulerAngleX
@@ -86,7 +85,7 @@ class LivenessAnalyzer(
         val eyesOpen = l > 0.6f && r > 0.6f
 
         if (phase == 0) {
-            if (!frontal || !eyesOpen) { stable = 0; onMessage("Hadap lurus ke kamera, lalu anggukkan kepala"); return }
+            if (!frontal || !eyesOpen) { stable = 0; onMessage("Hadapkan wajah ke kamera dan tahan sebentar."); return }
             pitchSum += pitch
             if (++stable < 6) { onMessage("Tahan sebentar..."); return }
             basePitch = pitchSum / stable
@@ -127,7 +126,7 @@ class LivenessAnalyzer(
         }
 
         // Tahap akhir: wajah lurus, ambil sampel
-        if (!frontal || !eyesOpen) { onMessage("Hadap lurus ke kamera, tahan..."); return }
+        if (!frontal || !eyesOpen) { onMessage("Hadapkan wajah ke kamera dan tahan sebentar."); return }
         val now = System.currentTimeMillis()
         if (now - lastSampleAt < 300) return
         lastSampleAt = now

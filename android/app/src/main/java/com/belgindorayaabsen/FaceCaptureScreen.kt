@@ -18,6 +18,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,6 +50,19 @@ fun FaceCaptureScreen(
     val ctx = LocalContext.current
     val owner: LifecycleOwner = LocalLifecycleOwner.current
     var msg by remember { mutableStateOf("Posisikan wajah di tengah lingkaran") }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val captureError = when (msg) {
+        "Pengambilan gambar gagal, wajah kurang jelas." -> msg
+        "Cahaya terlalu gelap, coba pindah ke tempat yang lebih terang." -> msg
+        else -> null
+    }
+    LaunchedEffect(captureError) {
+        if (captureError != null) snackbarHostState.showSnackbar(
+            message = captureError,
+            withDismissAction = true,
+            duration = SnackbarDuration.Long
+        )
+    }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val analyzer = remember {
         LivenessAnalyzer(engine, samples, challenges, { msg = it }, { result ->
@@ -114,11 +130,14 @@ fun FaceCaptureScreen(
         else -> "Hadapkan Wajah ke Depan"
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFFF8FAFC))
     ) {
+      Column(
+        modifier = Modifier.fillMaxSize()
+      ) {
         // Header stays inside the app instead of replacing the whole screen with camera UI.
         Box(
             modifier = Modifier
@@ -182,7 +201,7 @@ fun FaceCaptureScreen(
 
             Spacer(Modifier.height(24.dp))
             Text(
-                text = msg,
+                text = if (captureError != null) "Posisikan wajah di tengah lingkaran" else msg,
                 color = Color(0xFF334155),
                 fontSize = 16.sp,
                 lineHeight = 23.sp,
@@ -218,5 +237,13 @@ fun FaceCaptureScreen(
         ) {
             Text("Batal", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
+      }
+      SnackbarHost(
+          hostState = snackbarHostState,
+          modifier = Modifier
+              .align(Alignment.BottomCenter)
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 82.dp)
+      )
     }
 }
