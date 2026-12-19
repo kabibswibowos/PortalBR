@@ -4,6 +4,7 @@ const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
 const admin = require('firebase-admin');
 const { defineSecret } = require('firebase-functions/params');
 const { createClient } = require('@supabase/supabase-js');
@@ -552,4 +553,168 @@ exports.submitPermissionRequest = onCall({ region: 'asia-southeast1', timeoutSec
       createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
   });
   return { ok: true, requestId: requestRef.id, status: 'pending' };
+});
+
+
+// --- Koordinator/Mandor: token notifikasi, daftar tim, verifikasi lapangan ---
+exports.registerManagerDeviceToken = onCall({ region: 'asia-southeast1' }, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login kembali.');
+  const token = String(request.data?.token || '');
+  if (!token || token.length > 4096) fail('invalid-argument', 'Token perangkat tidak valid.');
+  const emp = await db.collection('employees').doc(request.auth.uid).get();
+  if (!emp.exists || emp.get('status') !== 'active') fail('permission-denied', 'Akun karyawan belum aktif.');
+  await db.collection('employee_devices').doc(request.auth.uid).set({
+    uid: request.auth.uid, fcmToken: token, updatedAt: FieldValue.serverTimestamp()
+  }, { merge: true });
+  return { ok: true };
+});
+
+exports.unregisterManagerDeviceToken = onCall({ region: 'asia-southeast1' }, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login kembali.');
+  const ref = db.collection('employee_devices').doc(request.auth.uid);
+  const snap = await ref.get();
+  if (snap.exists && (!request.data?.token || snap.get('fcmToken') === request.data.token)) await ref.delete();
+  return { ok: true };
+});
+
+async function requireCoordinator(uid) {
+  const snap = await db.collection('employees').doc(uid).get();
+  if (!snap.exists || snap.get('status') !== 'active' || snap.get('isCoordinator') !== true)
+    fail('permission-denied', 'Akun ini tidak memiliki hak Koordinator/Mandor aktif.');
+  return snap.data();
+}
+
+exports.getManagerTeam = onCall({ region: 'asia-southeast1', timeoutSeconds: 30 }, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login kembali.');
+  const managerUid = request.auth.uid;
+  await requireCoordinator(managerUid);
+  const today = localParts();
+  const date = `${today.year}-${today.month}-${today.day}`;
+  const members = await db.collection('employees').where('managerUid', '==', managerUid).get();
+  const rows = await Promise.all(members.docs.filter(doc => doc.get('status') === 'active').map(async doc => {
+    const e = doc.data();
+    const attendance = await db.collection('attendance').doc(`${doc.id}_${date.replace(/-/g, '')}`).get();
+    const [late, absence, verification] = await Promise.all([
+      db.collection('late_permissions').where('uid', '==', doc.id).get(),
+      db.collection('absences').where('uid', '==', doc.id).get(),
+      db.collection('team_verifications').doc(`${doc.id}_${date.replace(/-/g, '')}`).get()
+    ]);
+    const lateRequest = late.docs.map(x => x.data()).find(x => x.date === date && (x.status === 'pending' || x.status === 'approved'));
+    const todayAbsences = absence.docs.map(x => x.data()).filter(x =>
+      String(x.startDate || x.date || '') <= date && String(x.endDate || x.date || '') >= date);
+    const approvedLeave = todayAbsences.find(x => x.status === 'approved' && x.category === 'Cuti');
+    const pendingAbsence = todayAbsences.find(x => x.status === 'pending');
+    const overtimeRows = await db.collection('overtimes').where('uid', '==', doc.id).limit(30).get();
+    const overtime = overtimeRows.docs.find(x => x.get('status') === 'active')
+      || overtimeRows.docs.filter(x => x.get('status') === 'completed' && x.get('managerConfirmed') !== true)
+        .sort((a, b) => String(b.get('date') || '').localeCompare(String(a.get('date') || '')))[0]
+      || overtimeRows.docs.sort((a, b) => String(b.get('date') || '').localeCompare(String(a.get('date') || '')))[0] || null;
+    const a = attendance.exists ? attendance.data() : {};
+    const v = verification.exists ? verification.data() : {};
+    return {
+      uid: doc.id, name: e.name || '', position: e.position || '', employeeId: e.employeeId || '',
+      workStart: e.workStart || '08:00', workEnd: e.workEnd || '16:00',
+      checkInAt: a.checkIn?.ts?.toMillis?.() || null, checkOutAt: a.checkOut?.ts?.toMillis?.() || null,
+      lateRequestStatus: lateRequest?.status || '', pendingAbsenceStatus: pendingAbsence?.status || '',
+      pendingAbsenceCategory: pendingAbsence?.category || '', approvedLeave: !!approvedLeave,
+      leaveCategory: approvedLeave?.category || '', verificationStatus: v.status || 'unverified',
+      verificationNote: v.note || '', verifiedAt: v.verifiedAt?.toMillis?.() || null,
+      overtimeId: overtime ? overtime.id : '',
+      overtimeStatus: overtime ? (overtime.get('status') || '') : '',
+      overtimeManagerConfirmed: overtime ? overtime.get('managerConfirmed') === true : false
+    };
+  }));
+  return { date, members: rows };
+});
+
+exports.verifyTeamPresence = onCall({ region: 'asia-southeast1', timeoutSeconds: 30 }, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login kembali.');
+  const managerUid = request.auth.uid;
+  await requireCoordinator(managerUid);
+  const employeeUid = String(request.data?.employeeUid || '');
+  const status = String(request.data?.status || '');
+  const note = String(request.data?.note || '').trim().slice(0, 500);
+  if (!employeeUid || !['present', 'not_found', 'excused'].includes(status)) fail('invalid-argument', 'Data pemeriksaan tidak valid.');
+  const emp = await db.collection('employees').doc(employeeUid).get();
+  if (!emp.exists || emp.get('managerUid') !== managerUid) fail('permission-denied', 'Karyawan bukan anggota tim Anda.');
+  const p = localParts();
+  const date = `${p.year}-${p.month}-${p.day}`;
+  const summaryRef = db.collection('team_verifications').doc(`${employeeUid}_${date.replace(/-/g, '')}`);
+  const batch = db.batch();
+  batch.set(summaryRef, { employeeUid, managerUid, date, status, note, verifiedAt: FieldValue.serverTimestamp() }, { merge: true });
+  batch.set(summaryRef.collection('events').doc(), { employeeUid, managerUid, date, status, note, at: FieldValue.serverTimestamp() });
+  await batch.commit();
+  return { ok: true, date, status };
+});
+
+exports.confirmTeamOvertime = onCall({ region: 'asia-southeast1', timeoutSeconds: 30 }, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login kembali.');
+  const managerUid = request.auth.uid;
+  await requireCoordinator(managerUid);
+  const overtimeId = String(request.data?.overtimeId || '');
+  if (!overtimeId || overtimeId.length > 180) fail('invalid-argument', 'ID lembur tidak valid.');
+  const ref = db.collection('overtimes').doc(overtimeId);
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.get('status') !== 'completed') fail('failed-precondition', 'Lembur belum selesai atau tidak ditemukan.');
+    const employeeRef = db.collection('employees').doc(String(snap.get('uid') || ''));
+    const employeeSnap = await tx.get(employeeRef);
+    if (!employeeSnap.exists || employeeSnap.get('managerUid') !== managerUid) fail('permission-denied', 'Lembur bukan milik anak buah Anda.');
+    tx.update(ref, { managerConfirmed: true, managerConfirmedBy: managerUid, managerConfirmedAt: FieldValue.serverTimestamp() });
+  });
+  return { ok: true };
+});
+
+async function notifyManagerForPermission(snap, kind) {
+  const d = snap.data() || {};
+  const employeeUid = String(d.uid || '');
+  if (!employeeUid) return;
+  const employee = await db.collection('employees').doc(employeeUid).get();
+  const managerUid = employee.get('managerUid');
+  if (!managerUid) return;
+  const tokenDoc = await db.collection('employee_devices').doc(managerUid).get();
+  const token = tokenDoc.get('fcmToken');
+  if (!token) return;
+  const title = kind === 'late' ? 'Pengajuan terlambat anak buah' : 'Pengajuan tidak masuk/cuti anak buah';
+  const category = d.category ? ` (${d.category})` : '';
+  const body = `${d.name || employee.get('name') || 'Karyawan'} mengajukan${category}. Tanggal: ${d.date || d.startDate || '-'}. Menunggu keputusan HR.`;
+  try {
+    await admin.messaging().send({ token, notification: { title, body }, data: {
+      type: 'permission_request', employeeUid, requestType: kind,
+      requestId: snap.id, date: String(d.date || d.startDate || '')
+    }, android: { priority: 'high', notification: { channelId: 'hr_attendance' } } });
+  } catch (err) {
+    console.error('FCM manager notification failed', managerUid, err?.message || err);
+  }
+}
+
+exports.notifyManagerLateRequest = onDocumentCreated({ document: 'late_permissions/{requestId}', region: 'asia-southeast1' }, async event => {
+  if (event.data) await notifyManagerForPermission(event.data, 'late');
+});
+exports.notifyManagerAbsenceRequest = onDocumentCreated({ document: 'absences/{requestId}', region: 'asia-southeast1' }, async event => {
+  if (event.data) await notifyManagerForPermission(event.data, 'absence');
+});
+
+
+async function notifyManagerOvertime(snap, phase) {
+  const d = snap.data() || {};
+  const employeeUid = String(d.uid || '');
+  if (!employeeUid) return;
+  const employee = await db.collection('employees').doc(employeeUid).get();
+  const managerUid = employee.get('managerUid');
+  if (!managerUid) return;
+  const tokenDoc = await db.collection('employee_devices').doc(managerUid).get();
+  const token = tokenDoc.get('fcmToken');
+  if (!token) return;
+  const title = phase === 'started' ? 'Anak buah memulai lembur' : 'Anak buah menyelesaikan lembur';
+  const body = `${d.name || employee.get('name') || 'Karyawan'} · ${d.date || '-'} · ${d.reason || 'Tanpa keterangan'}`;
+  try { await admin.messaging().send({ token, notification: { title, body }, data: { type: 'overtime', employeeUid, phase, date: String(d.date || '') }, android: { priority: 'high', notification: { channelId: 'hr_attendance' } } }); }
+  catch (err) { console.error('FCM overtime notification failed', managerUid, err?.message || err); }
+}
+exports.notifyManagerOvertimeStarted = onDocumentCreated({ document: 'overtimes/{overtimeId}', region: 'asia-southeast1' }, async event => {
+  if (event.data && event.data.get('status') === 'active') await notifyManagerOvertime(event.data, 'started');
+});
+exports.notifyManagerOvertimeFinished = onDocumentUpdated({ document: 'overtimes/{overtimeId}', region: 'asia-southeast1' }, async event => {
+  if (event.data?.after?.get('status') === 'completed' && event.data.before?.get('status') !== 'completed')
+    await notifyManagerOvertime(event.data.after, 'completed');
 });

@@ -88,6 +88,54 @@ object Repo {
     suspend fun todayServer(uid: String): DocumentSnapshot =
         db.collection("attendance").document(todayId(uid)).get(Source.SERVER).await()
 
+
+    suspend fun registerManagerToken(token: String) {
+        FirebaseFunctions.getInstance("asia-southeast1").getHttpsCallable("registerManagerDeviceToken")
+            .call(mapOf("token" to token)).await()
+    }
+
+    suspend fun unregisterManagerToken(token: String) {
+        FirebaseFunctions.getInstance("asia-southeast1").getHttpsCallable("unregisterManagerDeviceToken")
+            .call(mapOf("token" to token)).await()
+    }
+
+    suspend fun managerTeam(): List<TeamMember> {
+        val result = FirebaseFunctions.getInstance("asia-southeast1").getHttpsCallable("getManagerTeam")
+            .call().await()
+        val data = result.getData() as? Map<*, *> ?: return emptyList()
+        val rows = data["members"] as? List<*> ?: return emptyList()
+        return rows.mapNotNull { raw ->
+            val m = raw as? Map<*, *> ?: return@mapNotNull null
+            TeamMember(
+                uid = m["uid"] as? String ?: return@mapNotNull null,
+                name = m["name"] as? String ?: "", position = m["position"] as? String ?: "",
+                employeeId = m["employeeId"] as? String ?: "",
+                checkInAt = (m["checkInAt"] as? Number)?.toLong(),
+                checkOutAt = (m["checkOutAt"] as? Number)?.toLong(),
+                approvedLeave = m["approvedLeave"] as? Boolean ?: false,
+                leaveCategory = m["leaveCategory"] as? String ?: "",
+                pendingAbsenceStatus = m["pendingAbsenceStatus"] as? String ?: "",
+                pendingAbsenceCategory = m["pendingAbsenceCategory"] as? String ?: "",
+                lateRequestStatus = m["lateRequestStatus"] as? String ?: "",
+                verificationStatus = m["verificationStatus"] as? String ?: "unverified",
+                verificationNote = m["verificationNote"] as? String ?: "",
+                overtimeId = m["overtimeId"] as? String ?: "",
+                overtimeStatus = m["overtimeStatus"] as? String ?: "",
+                overtimeManagerConfirmed = m["overtimeManagerConfirmed"] as? Boolean ?: false
+            )
+        }
+    }
+
+    suspend fun verifyTeamPresence(employeeUid: String, status: String, note: String = "") {
+        FirebaseFunctions.getInstance("asia-southeast1").getHttpsCallable("verifyTeamPresence")
+            .call(mapOf("employeeUid" to employeeUid, "status" to status, "note" to note)).await()
+    }
+
+    suspend fun confirmTeamOvertime(overtimeId: String) {
+        FirebaseFunctions.getInstance("asia-southeast1").getHttpsCallable("confirmTeamOvertime")
+            .call(mapOf("overtimeId" to overtimeId)).await()
+    }
+
     /**
      * Pengiriman absensi melalui callable Cloud Function. Android tidak lagi menulis
      * attendance langsung atau mengunggah foto attendance memakai kunci publik.

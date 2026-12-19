@@ -3,6 +3,8 @@ package com.belgindorayaabsen
 import android.Manifest
 import android.app.Activity
 import android.app.DatePickerDialog
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -45,6 +47,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.functions.FirebaseFunctionsException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -58,7 +61,11 @@ import kotlin.math.roundToInt
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize().statusBarsPadding()) { AppRoot(this) } } }
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(NotificationChannel("hr_attendance", "Notifikasi HR", NotificationManager.IMPORTANCE_HIGH))
+        }
+        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { AppRoot(this) } } }
     }
 }
 
@@ -99,6 +106,12 @@ private fun AppRoot(activity: Activity) {
     var permsOk by remember { mutableStateOf(hasCore(ctx)) }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permsOk = hasCore(ctx) }
     LaunchedEffect(Unit) { if (!permsOk) permLauncher.launch(needed()) }
+    LaunchedEffect(permsOk) {
+        if (permsOk && Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            permLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+        }
+    }
 
     if (!guard.ok) { Centered("Aplikasi Tidak Dapat Berjalan", guard.message()) { OutlinedButton({ guard = SecurityGuard.check(ctx) }) { Text("Periksa lagi") } }; return }
     if (!permsOk) { Centered("Izin Diperlukan", "Aplikasi membutuhkan izin Kamera dan Lokasi untuk absensi.") { Button({ permLauncher.launch(needed()) }) { Text("Berikan izin") } }; return }
@@ -181,7 +194,11 @@ private fun AppRoot(activity: Activity) {
                 e.status == "invited" -> screen = Screen.Invited(e)
                 e.status == "face_ready" -> screen = Screen.FaceReady(e)
                 !e.active -> screen = Screen.Pending(e)
-                else -> { Reminders.saveSchedule(ctx, e.workStart, e.workEnd); loadHome(e); screen = Screen.Home(e) }
+                else -> {
+                    Reminders.saveSchedule(ctx, e.workStart, e.workEnd)
+                    try { FirebaseMessaging.getInstance().token.await().let { Repo.registerManagerToken(it) } } catch (_: Exception) { }
+                    loadHome(e); screen = Screen.Home(e)
+                }
             }
         } catch (e: Exception) {
             // A Firestore read failure is not an authentication failure. Keep the
@@ -194,7 +211,7 @@ private fun AppRoot(activity: Activity) {
     LaunchedEffect(screen) {
         if (screen is Screen.Pending || screen is Screen.Invited || screen is Screen.FaceReady || screen is Screen.Rejected) {
             while (true) {
-                delay(15_000)
+                delay(30_000)
                 if (screen is Screen.Pending || screen is Screen.Invited || screen is Screen.FaceReady || screen is Screen.Rejected) refresh()
                 else break
             }
@@ -204,6 +221,7 @@ private fun AppRoot(activity: Activity) {
     fun androidId() = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: ""
 
     fun signOut() = scope.launch {
+        try { FirebaseMessaging.getInstance().token.await().let { Repo.unregisterManagerToken(it) } } catch (_: Exception) { }
         FirebaseAuth.getInstance().signOut()
         try { CredentialManager.create(ctx).clearCredentialState(ClearCredentialStateRequest()) } catch (_: Exception) { }
         Reminders.clear(ctx); Reminders.setUid(ctx, null)
@@ -686,20 +704,28 @@ private fun HomeScreen(
     var showAbsence by remember { mutableStateOf(false) }
     var showOvertime by remember { mutableStateOf(false) }
     var overtimeReason by remember { mutableStateOf("") }
+    var showTeam by remember { mutableStateOf(false) }
+    var teamRows by remember { mutableStateOf<List<TeamMember>>(emptyList()) }
+    var teamBusy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val inTs = today?.getTimestamp("checkIn.ts")
     val outTs = today?.getTimestamp("checkOut.ts")
-    // Evaluasi jam pulang memakai zona waktu kantor (Asia/Jakarta). UI diperbarui
-    // berkala agar tombol lembur baru muncul setelah jadwal pulang terlewati.
-    var currentTime by remember { mutableStateOf(LocalTime.now(Config.ZONE)) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(15_000)
-            currentTime = LocalTime.now(Config.ZONE)
-        }
-    }
-    val afterWorkEnd = runCatching { !currentTime.isBefore(LocalTime.parse(emp.workEnd)) }.getOrDefault(false)
     Scaffold(
         containerColor = Warm,
+        floatingActionButton = {
+            FloatingActionButton(onClick = {
+                scope.launch {
+                    Toast.makeText(ctx, "Memperbarui lokasi GPS…", Toast.LENGTH_SHORT).show()
+                    try {
+                        val loc = Geo.currentLocation(ctx)
+                        if (loc == null) Toast.makeText(ctx, "GPS belum mendapatkan lokasi. Periksa GPS dan coba lagi.", Toast.LENGTH_LONG).show()
+                        else Toast.makeText(ctx, "GPS diperbarui · akurasi ${loc.accuracy.roundToInt()} m", Toast.LENGTH_LONG).show()
+                    } catch (e: Exception) { Toast.makeText(ctx, "Gagal memperbarui GPS: ${e.message}", Toast.LENGTH_LONG).show() }
+                }
+            }, containerColor = Teal, contentColor = androidx.compose.ui.graphics.Color.White) {
+                Text("↻ GPS", fontWeight = FontWeight.Bold)
+            }
+        },
         bottomBar = {
             NavigationBar(containerColor = androidx.compose.ui.graphics.Color.White) {
                 NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 },
@@ -738,6 +764,27 @@ private fun HomeScreen(
                         Text("Selamat datang, ${emp.name}", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         Text("${emp.position}  ·  ${emp.workStart}–${emp.workEnd} WIB", color = Muted)
                     }
+                    if (emp.isCoordinator) {
+                        Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFFEAF4FF)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFB6D4F0)),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("PENGAWASAN ANAK BUAH", color = Navy, fontWeight = FontWeight.Bold)
+                                    Text("Periksa kehadiran, pengajuan izin, dan cuti yang sudah disetujui HR.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                }
+                                Button(onClick = {
+                                    scope.launch {
+                                        teamBusy = true
+                                        try { teamRows = Repo.managerTeam(); showTeam = true }
+                                        catch (e: Exception) { Toast.makeText(ctx, "Gagal memuat tim: ${e.message}", Toast.LENGTH_LONG).show() }
+                                        finally { teamBusy = false }
+                                    }
+                                }, enabled = !teamBusy) { Text(if (teamBusy) "Memuat…" else "Anak Buah") }
+                            }
+                        }
+                    }
                     Card(colors = CardDefaults.cardColors(containerColor = Navy), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
                         Column(Modifier.fillMaxWidth().padding(19.dp), verticalArrangement = Arrangement.spacedBy(13.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("KEHADIRAN HARI INI", color = androidx.compose.ui.graphics.Color(0xFFB7DAD5), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
@@ -751,32 +798,15 @@ private fun HomeScreen(
                             OutlinedButton(onClick = { showAbsence = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Teal), border = androidx.compose.foundation.BorderStroke(1.dp, Teal)) { Text("PENGAJUAN IZIN", fontWeight = FontWeight.Bold) }
                         }
                     }
-                    run {
-                        val otStatus = overtimeToday?.getString("status") ?: "none"
-                        val showOvertimePrompt = afterWorkEnd && outTs == null && otStatus != "active" && otStatus != "completed"
-                        // Kartu lembur tidak ditampilkan sebelum jam pulang. Setelah jam pulang,
-                        // karyawan memilih Absen Pulang atau mulai Lembur.
-                        if (showOvertimePrompt || otStatus == "active" || (afterWorkEnd && otStatus == "completed")) {
-                            Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFFFFF7E8)), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFE9C46A))) {
-                                Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                                    Text("LEMBUR", color = androidx.compose.ui.graphics.Color(0xFF8A5A00), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                                    when {
-                                        otStatus == "active" -> {
-                                            Text("Lembur sedang berlangsung", color = Navy, fontWeight = FontWeight.SemiBold)
-                                            Text("Mulai: ${overtimeToday?.getTimestamp("startAt")?.let { Repo.fmt(it) } ?: "Menunggu waktu server"} WIB", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                            Button(onClick = onFinishOvertime, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("SELESAI LEMBUR") }
-                                        }
-                                        otStatus == "completed" -> Text("Lembur selesai · tercatat untuk HRD", color = Navy, fontWeight = FontWeight.SemiBold)
-                                        else -> {
-                                            Text("Anda telah melewati jam absen, apakah anda lembur?", color = Navy, fontWeight = FontWeight.SemiBold)
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Button(onClick = { if (inTs == null) onIn() else onOut() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Teal)) { Text("ABSEN") }
-                                                Button(onClick = { showOvertime = true }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("LEMBUR") }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                    Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFFFFF7E8)), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFE9C46A))) {
+                        Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Text("LEMBUR", color = androidx.compose.ui.graphics.Color(0xFF8A5A00), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            val otStatus = overtimeToday?.getString("status") ?: "none"
+                            Text(when (otStatus) { "active" -> "Lembur sedang berlangsung"; "completed" -> "Lembur selesai · tercatat untuk HRD"; else -> "Belum ada aktivitas lembur hari ini" }, color = Navy, fontWeight = FontWeight.SemiBold)
+                            if (otStatus == "active") {
+                                Text("Mulai: ${overtimeToday?.getTimestamp("startAt")?.let { Repo.fmt(it) } ?: "Menunggu waktu server"} WIB", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Button(onClick = onFinishOvertime, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("SELESAI LEMBUR") }
+                            } else if (otStatus != "completed") Button(onClick = { showOvertime = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("MULAI LEMBUR") }
                         }
                     }
                     Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
@@ -836,6 +866,43 @@ private fun HomeScreen(
             Text("Belgindo Attend · Data kehadiran tersinkron", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
+    if (showTeam) AlertDialog(
+        onDismissRequest = { showTeam = false },
+        title = { Text("Daftar Anak Buah") },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (teamRows.isEmpty()) Text("Belum ada karyawan yang ditugaskan kepada Anda.", color = Muted)
+                teamRows.forEach { member ->
+                    Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+                        Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(member.name, color = Navy, fontWeight = FontWeight.Bold)
+                            Text(member.position.ifBlank { member.employeeId }, color = Muted, style = MaterialTheme.typography.bodySmall)
+                            Text(when {
+                                member.approvedLeave -> "CUTI DISETUJUI HR · ${member.leaveCategory}"
+                                member.pendingAbsenceStatus == "pending" -> "PENGAJUAN ${member.pendingAbsenceCategory.uppercase()} · MENUNGGU HR"
+                                member.checkInAt != null -> "Sudah absen masuk${if (member.checkOutAt != null) " dan pulang" else ""}"
+                                else -> "Belum ada catatan absensi masuk"
+                            }, color = if (member.approvedLeave) Teal else if (member.pendingAbsenceStatus == "pending") androidx.compose.ui.graphics.Color(0xFF8A5A00) else Ink, fontWeight = FontWeight.SemiBold)
+                            if (member.lateRequestStatus.isNotBlank()) Text("Pengajuan terlambat: ${member.lateRequestStatus.uppercase()}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            Text("Verifikasi: ${when(member.verificationStatus) { "present" -> "Hadir di lapangan"; "not_found" -> "Tidak ditemukan"; "excused" -> "Ada keterangan"; else -> "Belum diperiksa" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            if (member.overtimeStatus.isNotBlank()) {
+                                Text("Lembur: ${member.overtimeStatus.uppercase()} · ${if (member.overtimeManagerConfirmed) "Dikonfirmasi Mandor" else "Menunggu konfirmasi Mandor"}", color = androidx.compose.ui.graphics.Color(0xFF8A5A00), style = MaterialTheme.typography.bodySmall)
+                                if (member.overtimeStatus == "completed" && !member.overtimeManagerConfirmed) {
+                                    TextButton(onClick = { scope.launch { try { Repo.confirmTeamOvertime(member.overtimeId); teamRows = Repo.managerTeam() } catch (e: Exception) { Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show() } } }) { Text("Konfirmasi lembur selesai") }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton(onClick = { scope.launch { try { Repo.verifyTeamPresence(member.uid, "present"); teamRows = Repo.managerTeam() } catch (e: Exception) { Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show() } } }) { Text("Hadir") }
+                                TextButton(onClick = { scope.launch { try { Repo.verifyTeamPresence(member.uid, "not_found"); teamRows = Repo.managerTeam() } catch (e: Exception) { Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show() } } }) { Text("Tidak ditemukan", color = androidx.compose.ui.graphics.Color(0xFFB42318)) }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showTeam = false }) { Text("Tutup") } }
+    )
     if (showOvertime) AlertDialog(onDismissRequest = { showOvertime = false }, title = { Text("Mulai Lembur") },
         text = { OutlinedTextField(value = overtimeReason, onValueChange = { overtimeReason = it }, label = { Text("Alasan lembur") }, minLines = 3) },
         confirmButton = { TextButton(onClick = { val r = overtimeReason.trim(); if (r.isNotEmpty()) { showOvertime = false; overtimeReason = ""; onStartOvertime(r) } }) { Text("Mulai") } },
