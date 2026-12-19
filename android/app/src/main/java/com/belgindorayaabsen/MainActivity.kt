@@ -58,7 +58,7 @@ import kotlin.math.roundToInt
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { AppRoot(this) } } }
+        setContent { MaterialTheme { Surface(Modifier.fillMaxSize().statusBarsPadding()) { AppRoot(this) } } }
     }
 }
 
@@ -194,7 +194,7 @@ private fun AppRoot(activity: Activity) {
     LaunchedEffect(screen) {
         if (screen is Screen.Pending || screen is Screen.Invited || screen is Screen.FaceReady || screen is Screen.Rejected) {
             while (true) {
-                delay(30_000)
+                delay(15_000)
                 if (screen is Screen.Pending || screen is Screen.Invited || screen is Screen.FaceReady || screen is Screen.Rejected) refresh()
                 else break
             }
@@ -688,6 +688,16 @@ private fun HomeScreen(
     var overtimeReason by remember { mutableStateOf("") }
     val inTs = today?.getTimestamp("checkIn.ts")
     val outTs = today?.getTimestamp("checkOut.ts")
+    // Evaluasi jam pulang memakai zona waktu kantor (Asia/Jakarta). UI diperbarui
+    // berkala agar tombol lembur baru muncul setelah jadwal pulang terlewati.
+    var currentTime by remember { mutableStateOf(LocalTime.now(Config.ZONE)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(15_000)
+            currentTime = LocalTime.now(Config.ZONE)
+        }
+    }
+    val afterWorkEnd = runCatching { !currentTime.isBefore(LocalTime.parse(emp.workEnd)) }.getOrDefault(false)
     Scaffold(
         containerColor = Warm,
         bottomBar = {
@@ -741,15 +751,32 @@ private fun HomeScreen(
                             OutlinedButton(onClick = { showAbsence = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Teal), border = androidx.compose.foundation.BorderStroke(1.dp, Teal)) { Text("PENGAJUAN IZIN", fontWeight = FontWeight.Bold) }
                         }
                     }
-                    Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFFFFF7E8)), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFE9C46A))) {
-                        Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Text("LEMBUR", color = androidx.compose.ui.graphics.Color(0xFF8A5A00), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            val otStatus = overtimeToday?.getString("status") ?: "none"
-                            Text(when (otStatus) { "active" -> "Lembur sedang berlangsung"; "completed" -> "Lembur selesai · tercatat untuk HRD"; else -> "Belum ada aktivitas lembur hari ini" }, color = Navy, fontWeight = FontWeight.SemiBold)
-                            if (otStatus == "active") {
-                                Text("Mulai: ${overtimeToday?.getTimestamp("startAt")?.let { Repo.fmt(it) } ?: "Menunggu waktu server"} WIB", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                Button(onClick = onFinishOvertime, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("SELESAI LEMBUR") }
-                            } else if (otStatus != "completed") Button(onClick = { showOvertime = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("MULAI LEMBUR") }
+                    run {
+                        val otStatus = overtimeToday?.getString("status") ?: "none"
+                        val showOvertimePrompt = afterWorkEnd && outTs == null && otStatus != "active" && otStatus != "completed"
+                        // Kartu lembur tidak ditampilkan sebelum jam pulang. Setelah jam pulang,
+                        // karyawan memilih Absen Pulang atau mulai Lembur.
+                        if (showOvertimePrompt || otStatus == "active" || (afterWorkEnd && otStatus == "completed")) {
+                            Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFFFFF7E8)), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFE9C46A))) {
+                                Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    Text("LEMBUR", color = androidx.compose.ui.graphics.Color(0xFF8A5A00), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                    when {
+                                        otStatus == "active" -> {
+                                            Text("Lembur sedang berlangsung", color = Navy, fontWeight = FontWeight.SemiBold)
+                                            Text("Mulai: ${overtimeToday?.getTimestamp("startAt")?.let { Repo.fmt(it) } ?: "Menunggu waktu server"} WIB", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                            Button(onClick = onFinishOvertime, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("SELESAI LEMBUR") }
+                                        }
+                                        otStatus == "completed" -> Text("Lembur selesai · tercatat untuk HRD", color = Navy, fontWeight = FontWeight.SemiBold)
+                                        else -> {
+                                            Text("Anda telah melewati jam absen, apakah anda lembur?", color = Navy, fontWeight = FontWeight.SemiBold)
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Button(onClick = { if (inTs == null) onIn() else onOut() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Teal)) { Text("ABSEN") }
+                                                Button(onClick = { showOvertime = true }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("LEMBUR") }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
