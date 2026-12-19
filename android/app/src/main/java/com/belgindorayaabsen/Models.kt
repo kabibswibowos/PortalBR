@@ -43,6 +43,7 @@ data class Employee(
     val masterPhoto: String,
     val interviewAt: Timestamp?,
     val interviewNote: String,
+    val interviewResponse: String,
     val faceEnrollmentUntil: Timestamp?,
     val face: List<FloatArray>   // beberapa template wajah (192 dimensi)
 ) {
@@ -67,6 +68,7 @@ data class Employee(
                 masterPhoto = d.getString("masterPhoto") ?: "",
                 interviewAt = d.getTimestamp("interviewAt"),
                 interviewNote = d.getString("interviewNote") ?: "",
+                interviewResponse = d.getString("interviewResponse") ?: "pending",
                 faceEnrollmentUntil = d.getTimestamp("faceEnrollmentUntil"),
                 face = templates
             )

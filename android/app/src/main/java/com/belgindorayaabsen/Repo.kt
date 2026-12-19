@@ -36,6 +36,12 @@ object Repo {
         return if (d.exists()) RegistrationRejection.from(d) else null
     }
 
+    suspend fun respondToInterview(response: String) {
+        require(response == "attending" || response == "cannot_attend")
+        FirebaseFunctions.getInstance("asia-southeast1").getHttpsCallable("respondToInterview")
+            .call(mapOf("response" to response)).await()
+    }
+
     suspend fun createEmployee(uid: String, data: Map<String, Any?>) {
         withTimeout(30_000) { db.collection("employees").document(uid).set(data).await() }
     }
@@ -68,6 +74,10 @@ object Repo {
 
     suspend fun today(uid: String): DocumentSnapshot =
         db.collection("attendance").document(todayId(uid)).get().await()
+
+    /** Membaca catatan hari ini langsung dari server saat respons absensi ambigu. */
+    suspend fun todayServer(uid: String): DocumentSnapshot =
+        db.collection("attendance").document(todayId(uid)).get(Source.SERVER).await()
 
     /**
      * Pengiriman absensi melalui callable Cloud Function. Android tidak lagi menulis

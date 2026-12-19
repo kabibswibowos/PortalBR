@@ -45,6 +45,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.functions.FirebaseFunctionsException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -162,16 +163,7 @@ private fun AppRoot(activity: Activity) {
         if (u == null) { screen = Screen.Login; return }
         try {
             office = Repo.office()
-            val rejection = Repo.registrationRejection(u.uid)
-            if (rejection != null) {
-                val expiry = rejection.expiresAt?.toDate()?.time
-                if (expiry == null || expiry > System.currentTimeMillis()) {
-                    screen = Screen.Rejected(rejection)
-                    return
-                }
-                // Tombstone kadaluarsa tidak menahan pendaftaran ulang; HR menghapus profil saat menolak.
-                // Jika pendaftaran baru sudah berhasil dibuat, tetap muat status profil barunya di bawah.
-            }
+            // Tombstone penolakan lama diabaikan; pendaftar yang dokumen employees-nya sudah dihapus dapat mendaftar ulang.
             val e = Repo.employee(u.uid)
             Reminders.setUid(ctx, u.uid)
             when {
@@ -375,11 +367,29 @@ private fun AppRoot(activity: Activity) {
                 else "Absen masuk tercatat pukul ${Repo.fmt(ts)}. Tepat waktu. Terima kasih!"
             } else "Absen pulang tercatat pukul ${Repo.fmt(ts)}. Sampai jumpa!"
         } catch (e: Exception) {
-            notice = when {
-                e.message.orEmpty().contains("already-exists") -> "Absensi ini sudah tercatat. Perbarui riwayat untuk melihat hasilnya."
-                e.message.orEmpty().contains("failed-precondition") -> e.message?.substringAfterLast(": ") ?: "Absensi belum dapat diproses. Periksa jadwal dan lokasi."
-                e.message.orEmpty().contains("unavailable") || e.message.orEmpty().contains("deadline-exceeded") -> "Koneksi ke server terputus atau terlalu lambat. Periksa riwayat sebelum mencoba lagi agar tidak mengirim absensi ganda."
-                else -> "Absensi belum berhasil dipastikan tersimpan. Periksa riwayat terlebih dahulu atau hubungi HR jika status belum berubah."
+            // Setelah respons callable gagal, periksa dokumen attendance dari SERVER
+            // sebelum menampilkan kegagalan atau mengizinkan pengguna mencoba lagi.
+            val latest = try { Repo.todayServer(emp.uid) } catch (_: Exception) { null }
+            val savedAt = when (mode) {
+                Mode.CHECK_IN -> latest?.getTimestamp("checkIn.ts")
+                Mode.CHECK_OUT -> latest?.getTimestamp("checkOut.ts")
+                else -> null
+            }
+            if (latest != null) today = latest
+            if (savedAt != null) {
+                notice = if (mode == Mode.CHECK_IN) {
+                    "Absen masuk ternyata sudah tersimpan pukul ${Repo.fmt(savedAt)}. Riwayat telah diperbarui."
+                } else {
+                    "Absen pulang ternyata sudah tersimpan pukul ${Repo.fmt(savedAt)}. Riwayat telah diperbarui."
+                }
+                try { history = Repo.history(emp.uid, emp) } catch (_: Exception) { }
+            } else {
+                val serverMessage = (e as? FirebaseFunctionsException)?.message
+                    ?.substringAfter(": ")?.takeIf { it.isNotBlank() }
+                notice = when (e) {
+                    is FirebaseFunctionsException -> "Absensi ditolak/gagal diproses oleh server (${e.code.name}): ${serverMessage ?: "Tidak ada keterangan dari server."}"
+                    else -> "Gagal mengirim absensi (${e.javaClass.simpleName}): ${e.message ?: "Tidak ada keterangan error."}. Riwayat server belum menunjukkan absensi tersimpan. Periksa koneksi sebelum mencoba lagi."
+                }
             }
         } finally { busy = false }
     }
@@ -413,6 +423,12 @@ private fun AppRoot(activity: Activity) {
                 onAccept = { confirmFaceConsent() }, onBack = { showFaceConsent = false })
             else InvitationScreen(s.emp, office.hrContact, busy,
                 onEnroll = { showFaceConsent = true },
+                onRespond = { response -> scope.launch {
+                    busy = true
+                    try { Repo.respondToInterview(response); refresh(); notice = if (response == "attending") "Konfirmasi hadir berhasil dikirim kepada HR." else "Konfirmasi tidak dapat hadir berhasil dikirim. HR dapat menjadwalkan ulang." }
+                    catch (e: Exception) { notice = "Gagal mengirim konfirmasi: ${e.message}" }
+                    finally { busy = false }
+                } },
                 onRefresh = { scope.launch { busy = true; refresh(); busy = false } }, onLogout = { signOut() })
             is Screen.FaceReady -> FaceReadyScreen(office.hrContact, busy,
                 onRefresh = { scope.launch { busy = true; refresh(); busy = false } }, onLogout = { signOut() })
@@ -540,13 +556,24 @@ private fun PendingScreen(contact: String, busy: Boolean, onRefresh: () -> Unit,
 }
 
 @Composable
-private fun InvitationScreen(emp: Employee, contact: String, busy: Boolean, onEnroll: () -> Unit, onRefresh: () -> Unit, onLogout: () -> Unit) {
+private fun InvitationScreen(emp: Employee, contact: String, busy: Boolean, onEnroll: () -> Unit, onRespond: (String) -> Unit, onRefresh: () -> Unit, onLogout: () -> Unit) {
     val until = emp.faceEnrollmentUntil?.toDate()?.time ?: 0L
     val gateOpen = until > System.currentTimeMillis()
     CandidateStatusPage("UNDANGAN INTERVIEW", "Anda diundang", "${invitationLabel(emp)}\n\nPersiapkan diri dan hadir sesuai jadwal yang diberikan HR.", contact, busy, onRefresh, onLogout) {
         HorizontalDivider(color = Line)
+        when (emp.interviewResponse) {
+            "attending" -> Text("Konfirmasi: Anda menyatakan akan hadir.", color = Teal, fontWeight = FontWeight.SemiBold)
+            "cannot_attend" -> Text("Konfirmasi: Anda tidak dapat hadir. Menunggu jadwal ulang dari HR.", color = Muted, fontWeight = FontWeight.SemiBold)
+            else -> {
+                Text("Mohon konfirmasi kehadiran Anda agar HR dapat membuka pendaftaran wajah saat jadwal interview.", color = Muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onRespond("attending") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Saya akan hadir") }
+                    OutlinedButton(onClick = { onRespond("cannot_attend") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Tidak dapat hadir") }
+                }
+            }
+        }
         Text(if (gateOpen) "Pendaftaran wajah dibuka HR hingga ${formatLocalDateTime(emp.faceEnrollmentUntil)}." else "Pendaftaran wajah belum dibuka HR atau jendela dua jamnya sudah berakhir.", color = Muted)
-        if (gateOpen) Button(onEnroll, modifier = Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Lanjut ke persetujuan dan pendaftaran wajah", fontWeight = FontWeight.Bold) }
+        if (gateOpen && emp.interviewResponse == "attending") Button(onEnroll, modifier = Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Text("Lanjut ke persetujuan dan pendaftaran wajah", fontWeight = FontWeight.Bold) }
         else Text("Jika jendela pendaftaran telah berakhir, hubungi HR untuk membukanya kembali.", color = Ink, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -634,18 +661,30 @@ private fun HomeScreen(
     var overtimeReason by remember { mutableStateOf("") }
     val inTs = today?.getTimestamp("checkIn.ts")
     val outTs = today?.getTimestamp("checkOut.ts")
-    val nextLabel = when { inTs == null -> "ABSEN SEKARANG · MASUK"; outTs == null -> "ABSEN SEKARANG · PULANG"; else -> "ABSENSI HARI INI SELESAI" }
     Scaffold(
         containerColor = Warm,
         bottomBar = {
             NavigationBar(containerColor = androidx.compose.ui.graphics.Color.White) {
-                val items = listOf("Beranda", "Riwayat", "Pengajuan", "Profil")
-                val glyphs = listOf("⌂", "▤", "▣", "●")
-                items.forEachIndexed { index, label ->
-                    NavigationBarItem(selected = selectedTab == index, onClick = { selectedTab = index },
-                        icon = { Text(glyphs[index], style = MaterialTheme.typography.titleLarge) },
-                        label = { Text(label) })
-                }
+                NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 },
+                    icon = { Text("⌂", style = MaterialTheme.typography.titleLarge) }, label = { Text("Beranda") })
+                NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 },
+                    icon = { Text("▤", style = MaterialTheme.typography.titleLarge) }, label = { Text("Riwayat") })
+                // Tombol ABSEN adalah item ketiga pada menu bawah, bukan tombol di konten Beranda.
+                NavigationBarItem(selected = false, enabled = outTs == null,
+                    onClick = { if (inTs == null) onIn() else onOut() },
+                    icon = {
+                        Box(Modifier.offset(y = (-5).dp).size(50.dp)
+                            .background(Teal, androidx.compose.foundation.shape.CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            Text("◎", color = androidx.compose.ui.graphics.Color.White,
+                                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    label = { Text("ABSEN", fontWeight = FontWeight.Bold) })
+                NavigationBarItem(selected = selectedTab == 3, onClick = { selectedTab = 3 },
+                    icon = { Text("▣", style = MaterialTheme.typography.titleLarge) }, label = { Text("Pengajuan") })
+                NavigationBarItem(selected = selectedTab == 4, onClick = { selectedTab = 4 },
+                    icon = { Text("●", style = MaterialTheme.typography.titleLarge) }, label = { Text("Profil") })
             }
         }
     ) { inset ->
@@ -671,14 +710,7 @@ private fun HomeScreen(
                                 AttendanceTime("PULANG", outTs?.let { Repo.fmt(it) } ?: "—", Modifier.weight(1f))
                             }
                             if (inTs != null) { val l = Repo.lateMinutes(inTs, emp.workStart); if (l > 0) Text("Terlambat $l menit", color = androidx.compose.ui.graphics.Color(0xFFFFD7A0)) }
-                            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                                Button({ if (inTs == null) onIn() else onOut() }, enabled = outTs == null,
-                                    modifier = Modifier.size(190.dp), shape = androidx.compose.foundation.shape.CircleShape,
-                                    colors = ButtonDefaults.buttonColors(containerColor = Teal, disabledContainerColor = androidx.compose.ui.graphics.Color(0xFF627D98))) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("●", style = MaterialTheme.typography.headlineLarge); Text(if (inTs == null) "ABSEN MASUK" else if (outTs == null) "ABSEN PULANG" else "SELESAI", fontWeight = FontWeight.Bold) }
-                                }
-                            }
-                            Text("Verifikasi lokasi dan wajah dilakukan sebelum absensi disimpan.", color = androidx.compose.ui.graphics.Color(0xFFD9E2EC), style = MaterialTheme.typography.bodySmall)
+                            Text("Gunakan tombol ABSEN di tengah menu bawah untuk absen masuk atau pulang. Verifikasi lokasi dan wajah dilakukan sebelum absensi disimpan.", color = androidx.compose.ui.graphics.Color(0xFFD9E2EC), style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(onClick = { showAbsence = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Teal), border = androidx.compose.foundation.BorderStroke(1.dp, Teal)) { Text("PENGAJUAN IZIN", fontWeight = FontWeight.Bold) }
                         }
                     }
@@ -712,7 +744,7 @@ private fun HomeScreen(
                     if (overtimes.isEmpty()) Text("Belum ada riwayat lembur.", color = Muted)
                     overtimes.forEach { o -> Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) { Column(Modifier.fillMaxWidth().padding(13.dp)) { Text("${o.date} · ${o.status.uppercase()}", color = Navy, fontWeight = FontWeight.Bold); Text("${o.startTime ?: "—"} → ${o.endTime ?: "berlangsung"} WIB", color = Ink); Text(o.reason, color = Muted) } } }
                 }
-                2 -> {
+                3 -> {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { BrandHeader("PENGAJUAN KARYAWAN"); TextButton(onClick = onLogout) { Text("Keluar") } }
                     Text("Pengajuan izin dan cuti", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Button(onClick = { showAbsence = true }, modifier = Modifier.fillMaxWidth()) { Text("BUAT PENGAJUAN") }
