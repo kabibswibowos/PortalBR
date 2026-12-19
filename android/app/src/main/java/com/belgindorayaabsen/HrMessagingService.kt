@@ -1,4 +1,3 @@
-
 package com.belgindorayaabsen
 
 import android.app.NotificationChannel
@@ -13,10 +12,13 @@ import com.google.firebase.messaging.RemoteMessage
 class HrMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
-        com.google.firebase.functions.FirebaseFunctions
-            .getInstance("asia-southeast1")
-            .getHttpsCallable("registerManagerDeviceToken")
-            .call(mapOf("token" to token))
+        // Jika token diperbarui saat Mandor sedang login, simpan ulang. Jika belum login,
+        // HomeScreen akan mendaftarkan token setelah autentikasi berikutnya.
+        if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser != null) {
+            com.google.firebase.functions.FirebaseFunctions.getInstance("asia-southeast1")
+                .getHttpsCallable("registerManagerDeviceToken")
+                .call(mapOf("token" to token))
+        }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
@@ -48,25 +50,19 @@ class HrMessagingService : FirebaseMessagingService() {
             )
         }
 
-        val title: String =
-            message.notification?.title
-                ?: message.data["title"]
-                ?: "HR Portal BR"
+        val title: String = message.notification?.title
+            ?: message.data["title"]
+            ?: "HR Portal BR"
 
-        val body: String =
-            message.notification?.body
-                ?: message.data["body"]
-                ?: "Ada informasi kehadiran anak buah."
+        val body: String = message.notification?.body
+            ?: message.data["body"]
+            ?: "Ada informasi kehadiran anak buah."
 
-        val builder = NotificationCompat.Builder(context, channelId)
-
-        val notification = builder
+        val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(com.belgindorayaabsen.R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(
-                NotificationCompat.BigTextStyle().bigText(body)
-            )
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)

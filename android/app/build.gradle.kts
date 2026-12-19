@@ -1,4 +1,3 @@
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -14,8 +13,8 @@ android {
         applicationId = "com.belgindorayaabsen"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.4.2"
+        versionCode = 12
+        versionName = "1.4.4"
     }
 
     val ksFile = System.getenv("KEYSTORE_FILE")
@@ -36,9 +35,7 @@ android {
             if (ksFile != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
-
             isMinifyEnabled = false
-
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

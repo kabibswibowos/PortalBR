@@ -13,7 +13,7 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
-    <!-- Daftar aplikasi Fake GPS yang dikenal -->
+    <!-- Daftar aplikasi Fake GPS yang dikenal (Android 11+ butuh <queries>) -->
     <queries>
         <package android:name="com.lexa.fakegps" />
         <package android:name="com.incorporateapps.fakegps.fre" />
@@ -44,12 +44,10 @@
             android:name=".MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
-
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-
         </activity>
 
         <provider
@@ -57,38 +55,30 @@
             android:authorities="${applicationId}.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
-
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
-
         </provider>
 
         <!-- Firebase Cloud Messaging untuk notifikasi HR/Mandor -->
         <service
             android:name=".HrMessagingService"
             android:exported="false">
-
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
-
         </service>
 
         <!-- Pengingat absensi -->
         <receiver
             android:name=".Reminders$AlarmReceiver"
             android:exported="false" />
-
         <receiver
             android:name=".Reminders$BootReceiver"
             android:exported="true">
-
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
-
         </receiver>
-
     </application>
 </manifest>

@@ -7,6 +7,7 @@ import com.google.firebase.firestore.Source
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.messaging.FirebaseMessaging
 import android.util.Base64
 import java.util.Date
 import kotlinx.coroutines.tasks.await
@@ -179,37 +180,51 @@ object Repo {
     private fun overtimeId(uid: String): String = "${uid}_${LocalDate.now(Config.ZONE).toString().replace("-", "")}"
 
     suspend fun activeOvertime(uid: String): DocumentSnapshot? {
-        val d = db.collection("overtimes").document(overtimeId(uid)).get().await()
+        val d = db.collection("overtimes").document(overtimeId(uid)).get(Source.SERVER).await()
         return if (d.exists()) d else null
     }
 
-    suspend fun startOvertime(emp: Employee, reason: String) {
-        require(reason.trim().isNotEmpty()) { "Alasan lembur wajib diisi." }
-        val id = overtimeId(emp.uid)
-        val ref = db.collection("overtimes").document(id)
-        withTimeout(30_000) {
-            db.runTransaction { tx ->
-                val old = tx.get(ref)
-                check(!old.exists() || old.getString("status") != "active") { "Lembur hari ini sudah dimulai." }
-                tx.set(ref, mapOf(
-                    "uid" to emp.uid, "name" to emp.name, "position" to emp.position,
-                    "date" to LocalDate.now(Config.ZONE).toString(), "reason" to reason.trim(),
-                    "startAt" to FieldValue.serverTimestamp(), "endAt" to null,
-                    "status" to "active", "durationMinutes" to 0,
-                    "createdAt" to FieldValue.serverTimestamp()
-                ))
-            }.await()
+    suspend fun startOvertime(emp: Employee, reason: String, endTime: String): String {
+        require(reason.trim().isNotEmpty()) { "Pekerjaan wajib diisi." }
+        require(endTime.matches(Regex("(?:[01]\\d|2[0-3]):[0-5]\\d"))) { "Jam selesai lembur harus HH:mm." }
+        val payload = mapOf("reason" to reason.trim(), "endTime" to endTime)
+        val result = withTimeout(30_000) {
+            FirebaseFunctions.getInstance("asia-southeast1")
+                .getHttpsCallable("submitOvertimeRequest").call(payload).await()
+        }
+        return (result.data as? Map<*, *>)?.get("status")?.toString() ?: "pending"
+    }
+
+
+
+    suspend fun registerMandorNotificationToken() {
+        val token = FirebaseMessaging.getInstance().token.await()
+        withTimeout(15_000) {
+            FirebaseFunctions.getInstance("asia-southeast1")
+                .getHttpsCallable("registerManagerDeviceToken").call(mapOf("token" to token)).await()
         }
     }
 
-    suspend fun finishOvertime(uid: String) {
-        val ref = db.collection("overtimes").document(overtimeId(uid))
+    /** Daftar pengajuan lembur yang ditujukan kepada Mandor yang sedang login. */
+    suspend fun mandorOvertimes(): List<Map<String, Any?>> {
+        val result = withTimeout(30_000) {
+            FirebaseFunctions.getInstance("asia-southeast1")
+                .getHttpsCallable("getMyMandorOvertimes").call().await()
+        }
+        val data = result.getData() as? Map<*, *> ?: return emptyList()
+        val rows = data["rows"] as? List<*> ?: return emptyList()
+        return rows.mapNotNull { row ->
+            (row as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
+        }.sortedBy { it["date"]?.toString().orEmpty() }
+    }
+
+    /** Keputusan hanya diproses server setelah memeriksa ulang status Mandor dan kelompok tim. */
+    suspend fun reviewMandorOvertime(id: String, decision: String) {
+        require(id.isNotBlank() && decision in listOf("approved", "rejected"))
         withTimeout(30_000) {
-            db.runTransaction { tx ->
-                val d = tx.get(ref)
-                check(d.exists() && d.getString("status") == "active") { "Tidak ada sesi lembur aktif." }
-                tx.update(ref, mapOf("endAt" to FieldValue.serverTimestamp(), "status" to "completed"))
-            }.await()
+            FirebaseFunctions.getInstance("asia-southeast1")
+                .getHttpsCallable("reviewOvertimeRequest")
+                .call(mapOf("id" to id, "decision" to decision)).await()
         }
     }
 

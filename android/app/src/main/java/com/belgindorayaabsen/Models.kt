@@ -46,7 +46,8 @@ data class Employee(
     val interviewNote: String,
     val interviewResponse: String,
     val faceEnrollmentUntil: Timestamp?,
-    val face: List<FloatArray>   // beberapa template wajah (192 dimensi)
+    val face: List<FloatArray>,  // beberapa template wajah (192 dimensi)
+    val isCoordinator: Boolean = false
 ) {
     val active get() = status == "active" && position.isNotBlank()
 
@@ -72,7 +73,8 @@ data class Employee(
                 interviewNote = d.getString("interviewNote") ?: "",
                 interviewResponse = d.getString("interviewResponse") ?: "pending",
                 faceEnrollmentUntil = d.getTimestamp("faceEnrollmentUntil"),
-                face = templates
+                face = templates,
+                isCoordinator = d.getBoolean("isCoordinator") == true
             )
         }
     }

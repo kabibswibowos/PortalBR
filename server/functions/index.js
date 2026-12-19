@@ -7,7 +7,7 @@ const { onSchedule } = require('firebase-functions/v2/scheduler');
 const admin = require('firebase-admin');
 const { defineSecret } = require('firebase-functions/params');
 const { createClient } = require('@supabase/supabase-js');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 
 initializeApp();
 const db = getFirestore();
@@ -29,6 +29,19 @@ function timeMinutes(value) {
   if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
   const [h, m] = value.split(':').map(Number);
   return h * 60 + m;
+}
+function normalizeTeamPart(value) {
+  return String(value || '').normalize('NFKC').trim().toLocaleLowerCase('id-ID').split(/\s+/).filter(Boolean).join(' ');
+}
+function teamGroupKey(position, workArea, division = '') {
+  const parts = [normalizeTeamPart(position), normalizeTeamPart(workArea)];
+  if (normalizeTeamPart(division)) parts.push(normalizeTeamPart(division));
+  return createHash('sha256').update(parts.join('\x1f')).digest('hex');
+}
+function jakartaDateTime(date, time) {
+  const [y, m, d] = date.split('-').map(Number);
+  const [hh, mm] = time.split(':').map(Number);
+  return new Date(Date.UTC(y, m - 1, d, hh - 7, mm, 0, 0));
 }
 function distanceMeters(lat1, lon1, lat2, lon2) {
   const rad = x => x * Math.PI / 180;
@@ -198,7 +211,9 @@ exports.submitAttendance = onCall({
   if (d.locationAgeMs < 0 || d.locationAgeMs > 120_000 || Math.abs(Date.now() - d.locationTimeMillis) > 180_000) fail('failed-precondition', 'Data lokasi sudah kedaluwarsa. Ambil lokasi kembali.');
   if (d.accuracy > maxAccuracy) fail('failed-precondition', `Akurasi GPS rendah (${Math.round(d.accuracy)} m). Coba lagi di area terbuka.`);
   const distance = distanceMeters(d.lat, d.lng, officeLat, officeLng);
-  if (distance > radius) fail('permission-denied', `Lokasi berada ${Math.round(distance)} m dari kantor, di luar radius ${Math.round(radius)} m.`);
+  // Geofence hanya untuk absen masuk. Absen pulang tetap merekam GPS dan
+  // memeriksa akurasi, tetapi tidak boleh gagal hanya karena karyawan sudah di luar kantor.
+  if (type === 'checkIn' && distance > radius) fail('permission-denied', `Lokasi berada ${Math.round(distance)} m dari kantor, di luar radius ${Math.round(radius)} m.`);
 
   // Pemeriksaan skor ini merupakan pemeriksaan konsistensi server atas hasil Android.
   // Untuk anti-tamper lebih kuat, aktifkan Firebase App Check/Play Integrity dan audit model.
@@ -226,6 +241,31 @@ exports.submitAttendance = onCall({
   if (type === 'checkIn' && before.exists && before.get('checkIn')) fail('already-exists', 'Anda sudah absen masuk hari ini.');
   if (type === 'checkOut' && (!before.exists || !before.get('checkIn'))) fail('failed-precondition', 'Anda belum absen masuk hari ini.');
   if (type === 'checkOut' && before.get('checkOut')) fail('already-exists', 'Anda sudah absen pulang hari ini.');
+
+  let overtimeRef = null;
+  let approvedOvertime = null;
+  if (type === 'checkOut') {
+    const workEnd = timeMinutes(employee.workEnd || '16:00');
+    if (workEnd === null) fail('failed-precondition', 'Jadwal pulang karyawan belum valid. Hubungi HR.');
+    if (minute < workEnd) {
+      const early = await db.collection('absences').where('uid', '==', uid)
+        .where('date', '==', date).where('status', '==', 'approved').limit(20).get();
+      const allowed = early.docs.some(doc => {
+        const row = doc.data();
+        return String(row.category || '').toLowerCase() === 'izin pulang lebih cepat'
+          || String(row.type || '').toLowerCase() === 'izin pulang lebih cepat';
+      });
+      if (!allowed) fail('permission-denied', `Absen pulang sebelum pukul ${employee.workEnd || '16:00'} memerlukan persetujuan HRD untuk Izin Pulang Lebih Cepat.`);
+    }
+    overtimeRef = db.collection('overtimes').doc(`${uid}_${dateKey}`);
+    const overtimeSnap = await overtimeRef.get();
+    if (overtimeSnap.exists && ['approved', 'hr_pending', 'hr_confirmed'].includes(overtimeSnap.get('status'))) {
+      approvedOvertime = overtimeSnap.data();
+      const endMinute = timeMinutes(approvedOvertime.endTime || '');
+      if (endMinute === null) fail('failed-precondition', 'Jam selesai lembur belum valid. Hubungi Mandor/HR.');
+      if (minute < endMinute - 5) fail('failed-precondition', `Absen pulang lembur baru aktif 5 menit sebelum pukul ${approvedOvertime.endTime} WIB.`);
+    }
+  }
 
   if (type === 'checkIn') {
     // Pertahankan kebijakan yang sudah ada di aplikasi: blok 08.06–08.30;
@@ -286,6 +326,7 @@ exports.submitAttendance = onCall({
     const transactionResult = await db.runTransaction(async tx => {
       const latestEmployee = await tx.get(employeeRef);
       const current = await tx.get(attendanceRef);
+      const overtimeCurrent = (type === 'checkOut' && overtimeRef) ? await tx.get(overtimeRef) : null;
       if (!latestEmployee.exists || latestEmployee.get('status') !== 'active' || !latestEmployee.get('position')) {
         throw new Error('EMPLOYEE_NOT_ACTIVE');
       }
@@ -303,6 +344,15 @@ exports.submitAttendance = onCall({
         if (!current.exists || !current.get('checkIn')) throw new Error('MISSING_CHECK_IN');
         if (current.get('checkOut')) throw new Error('ALREADY_CHECKED_OUT');
         tx.update(attendanceRef, { checkOut: entry });
+        if (overtimeCurrent && overtimeCurrent.exists && ['approved', 'hr_pending', 'hr_confirmed'].includes(overtimeCurrent.get('status'))) {
+          const standalone = ['hr_pending', 'hr_confirmed'].includes(overtimeCurrent.get('status'));
+          const alreadyHrConfirmed = overtimeCurrent.get('status') === 'hr_confirmed';
+          const approvedEndMinute = timeMinutes(overtimeCurrent.get('endTime') || '');
+          if (approvedEndMinute === null || minute < approvedEndMinute - 5) throw new Error('OVERTIME_TOO_EARLY');
+          tx.update(overtimeRef, { endAt: FieldValue.serverTimestamp(), status: standalone ? (alreadyHrConfirmed ? 'completed_hr_confirmed' : 'completed_pending_hr') : 'completed', attendanceId });
+        } else if (approvedOvertime) {
+          throw new Error('OVERTIME_STATE_CHANGED');
+        }
       }
       if (!registeredDevice) tx.update(employeeRef, { deviceId: d.deviceId, deviceBoundAt: FieldValue.serverTimestamp() });
       return { duplicate: false };
@@ -320,6 +370,8 @@ exports.submitAttendance = onCall({
     if (error.message === 'ALREADY_CHECKED_IN') fail('already-exists', 'Anda sudah absen masuk hari ini.');
     if (error.message === 'MISSING_CHECK_IN') fail('failed-precondition', 'Anda belum absen masuk hari ini.');
     if (error.message === 'ALREADY_CHECKED_OUT') fail('already-exists', 'Anda sudah absen pulang hari ini.');
+    if (error.message === 'OVERTIME_STATE_CHANGED') fail('aborted', 'Status lembur berubah saat absensi diproses. Muat ulang lalu coba lagi.');
+    if (error.message === 'OVERTIME_TOO_EARLY') fail('failed-precondition', 'Absen pulang lembur baru aktif 5 menit sebelum jam selesai yang disetujui Mandor.');
     console.error('Attendance Firestore transaction failed', error);
     fail('internal', 'Data absensi gagal disimpan. Foto sementara dibersihkan; silakan coba lagi.');
   }
@@ -472,9 +524,127 @@ exports.runPhotoPurgeNow = onCall({ secrets: [SUPABASE_URL, SUPABASE_SERVICE_ROL
 });
 
 
-// Pengajuan izin/cuti: satu permintaan aktif per karyawan per tanggal.
-// Semua pembuatan dilakukan di server agar beberapa ketukan/permintaan paralel
-// tidak menghasilkan dokumen persetujuan ganda.
+// Token FCM Mandor disimpan pada profil akun agar pengajuan baru dapat diberitahukan walau aplikasi tidak sedang terbuka.
+exports.registerManagerDeviceToken = onCall({ region: 'asia-southeast1' }, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login terlebih dahulu.');
+  const token = String(request.data?.token || '').trim();
+  if (!token || token.length > 4096) fail('invalid-argument', 'Token perangkat tidak valid.');
+  const ref = db.collection('employees').doc(request.auth.uid);
+  const snap = await ref.get();
+  if (!snap.exists || snap.get('status') !== 'active' || snap.get('isCoordinator') !== true)
+    fail('permission-denied', 'Pendaftaran notifikasi hanya untuk Mandor aktif.');
+  await ref.set({ managerFcmToken: token, managerFcmTokenUpdatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  return { ok: true };
+});
+
+// Pengajuan lembur: anggota tim menunggu Mandor; karyawan mandiri langsung tercatat untuk HR.
+exports.submitOvertimeRequest = onCall({ region: 'asia-southeast1', timeoutSeconds: 30 }, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login kembali.');
+  const uid = request.auth.uid;
+  const reason = String(request.data?.reason || '').trim();
+  const endTime = String(request.data?.endTime || '').trim();
+  if (!reason) fail('invalid-argument', 'Pekerjaan wajib diisi.');
+  const endMinute = timeMinutes(endTime);
+  if (endMinute === null) fail('invalid-argument', 'Jam selesai lembur harus HH:mm.');
+  const empSnap = await db.collection('employees').doc(uid).get();
+  if (!empSnap.exists || empSnap.get('status') !== 'active') fail('permission-denied', 'Akun karyawan belum aktif.');
+  const emp = empSnap.data();
+  const workEnd = timeMinutes(emp.workEnd || '16:00');
+  if (workEnd === null || endMinute <= workEnd) fail('invalid-argument', 'Jam selesai lembur harus setelah jadwal pulang.');
+  const parts = localParts();
+  const date = `${parts.year}-${parts.month}-${parts.day}`;
+  const minute = Number(parts.hour) * 60 + Number(parts.minute);
+  if (minute < workEnd) fail('failed-precondition', `Pengajuan lembur baru tersedia setelah jadwal pulang pukul ${emp.workEnd}.`);
+  const division = emp.division || emp.divisionName || '';
+  const groupKey = teamGroupKey(emp.position, emp.workArea || emp.jobSection, division);
+  const groupSnap = await db.collection('team_groups').doc(groupKey).get();
+  let coordinatorUid = groupSnap.exists ? String(groupSnap.get('coordinatorUid') || '') : '';
+  if (coordinatorUid) {
+    const managerSnap = await db.collection('employees').doc(coordinatorUid).get();
+    if (!managerSnap.exists || managerSnap.get('status') !== 'active' || managerSnap.get('isCoordinator') !== true) coordinatorUid = '';
+  }
+  // Mandor yang mengajukan lembur sendiri diperlakukan sebagai karyawan mandiri.
+  if (coordinatorUid === uid) coordinatorUid = '';
+  const hasManager = Boolean(coordinatorUid);
+  const id = `${uid}_${date.replace(/-/g, '')}`;
+  const ref = db.collection('overtimes').doc(id);
+  const initialStatus = hasManager ? 'pending' : 'hr_pending';
+  await db.runTransaction(async tx => {
+    const old = await tx.get(ref);
+    if (old.exists && ['pending', 'approved', 'active', 'hr_pending', 'completed_pending_hr'].includes(old.get('status')))
+      throw new HttpsError('already-exists', 'Pengajuan/sesi lembur hari ini sudah ada.');
+    tx.set(ref, {
+      uid, name: emp.name || '', position: emp.position || '', workArea: emp.workArea || emp.jobSection || '',
+      division: String(division || ''), teamGroupKey: groupKey, managerUid: coordinatorUid,
+      approvalRoute: hasManager ? 'mandor' : 'hr_standalone',
+      date, reason, endTime, status: initialStatus,
+      requestedAt: FieldValue.serverTimestamp(),
+      startAt: hasManager ? null : FieldValue.serverTimestamp(), endAt: null,
+      createdAt: FieldValue.serverTimestamp()
+    });
+  });
+  if (hasManager) {
+    try {
+      const managerSnap = await db.collection('employees').doc(coordinatorUid).get();
+      const token = managerSnap.get('managerFcmToken');
+      if (token) await admin.messaging().send({
+        token,
+        notification: { title: 'Pengajuan lembur tim', body: `${emp.name || 'Karyawan'} mengajukan lembur sampai ${endTime}.` },
+        data: { type: 'overtime_request', overtimeId: id, date }
+      });
+    } catch (err) { console.error('Mandor overtime notification failed', err.message); }
+  }
+  return { ok: true, status: initialStatus, managerUid: coordinatorUid, date, endTime };
+});
+
+// Mandor hanya menerima permintaan dari kelompok yang benar-benar ditugaskan kepadanya.
+exports.getMyMandorOvertimes = onCall({ region: 'asia-southeast1' }, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login terlebih dahulu.');
+  const uid = request.auth.uid;
+  const emp = await db.collection('employees').doc(uid).get();
+  if (!emp.exists || emp.get('status') !== 'active' || emp.get('isCoordinator') !== true)
+    fail('permission-denied', 'Akun ini bukan Mandor/Koordinator aktif.');
+  const snap = await db.collection('overtimes').where('managerUid', '==', uid).where('status', '==', 'pending').limit(200).get();
+  return { rows: snap.docs.map(doc => ({ ...doc.data(), _id: doc.id })) };
+});
+
+exports.reviewOvertimeRequest = onCall({ region: 'asia-southeast1', timeoutSeconds: 30 }, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login terlebih dahulu.');
+  const uid = request.auth.uid;
+  const id = String(request.data?.id || '').trim();
+  const decision = String(request.data?.decision || '').trim();
+  if (!id || !['approved', 'rejected'].includes(decision)) fail('invalid-argument', 'Pengajuan atau keputusan tidak valid.');
+  const manager = await db.collection('employees').doc(uid).get();
+  if (!manager.exists || manager.get('status') !== 'active' || manager.get('isCoordinator') !== true)
+    fail('permission-denied', 'Hanya Mandor/Koordinator aktif yang dapat memberi keputusan.');
+  const ref = db.collection('overtimes').doc(id);
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.get('managerUid') !== uid) throw new HttpsError('permission-denied', 'Pengajuan ini bukan tanggung jawab Anda.');
+    if (snap.get('status') !== 'pending') throw new HttpsError('failed-precondition', 'Pengajuan sudah diproses.');
+    const employeeRef = db.collection('employees').doc(String(snap.get('uid') || ''));
+    const employeeSnap = await tx.get(employeeRef);
+    if (!employeeSnap.exists || employeeSnap.get('status') !== 'active')
+      throw new HttpsError('failed-precondition', 'Status karyawan pengaju sudah berubah.');
+    const dateKey = String(snap.get('date') || '').replace(/-/g, '');
+    const attendanceSnap = await tx.get(db.collection('attendance').doc(`${snap.get('uid')}_${dateKey}`));
+    if (attendanceSnap.exists && attendanceSnap.get('checkOut'))
+      throw new HttpsError('failed-precondition', 'Karyawan sudah absen pulang. Pengajuan lembur tidak dapat disetujui.');
+    const division = employeeSnap.get('division') || employeeSnap.get('divisionName') || '';
+    const groupKey = teamGroupKey(employeeSnap.get('position'), employeeSnap.get('workArea') || employeeSnap.get('jobSection'), division);
+    if (groupKey !== snap.get('teamGroupKey')) throw new HttpsError('failed-precondition', 'Kelompok kerja karyawan sudah berubah. Muat ulang pengajuan.');
+    const groupSnap = await tx.get(db.collection('team_groups').doc(groupKey));
+    if (!groupSnap.exists || groupSnap.get('coordinatorUid') !== uid) throw new HttpsError('permission-denied', 'Anda bukan lagi Mandor aktif kelompok kerja ini.');
+    const updates = { status: decision, reviewedAt: FieldValue.serverTimestamp(), reviewedBy: uid };
+    if (decision === 'approved') {
+      updates.startAt = FieldValue.serverTimestamp();
+      updates.scheduledEndAt = admin.firestore.Timestamp.fromDate(jakartaDateTime(snap.get('date'), snap.get('endTime')));
+    }
+    tx.update(ref, updates);
+  });
+  return { ok: true, status: decision };
+});
+
 exports.submitPermissionRequest = onCall({ region: 'asia-southeast1', timeoutSeconds: 30, maxInstances: 30 }, async request => {
   if (!request.auth) fail('unauthenticated', 'Silakan login kembali.');
   const uid = request.auth.uid;
@@ -505,7 +675,8 @@ exports.submitPermissionRequest = onCall({ region: 'asia-southeast1', timeoutSec
     const category = String(d.category || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate) || endDate < date)
       fail('invalid-argument', 'Rentang tanggal pengajuan tidak valid.');
-    if (!['Tidak Masuk', 'Cuti'].includes(category)) fail('invalid-argument', 'Kategori pengajuan tidak valid.');
+    if (!['Tidak Masuk', 'Cuti', 'Izin Pulang Lebih Cepat'].includes(category)) fail('invalid-argument', 'Kategori pengajuan tidak valid.');
+    if (category === 'Izin Pulang Lebih Cepat' && endDate !== date) fail('invalid-argument', 'Izin pulang lebih cepat hanya berlaku untuk satu tanggal.');
     const certificate = typeof d.certificate === 'string' && d.certificate.length <= 512 ? d.certificate : null;
     payload = { uid, name: employee.name || '', date, startDate: date, endDate,
       reason, category, status: 'pending', ts: FieldValue.serverTimestamp() };

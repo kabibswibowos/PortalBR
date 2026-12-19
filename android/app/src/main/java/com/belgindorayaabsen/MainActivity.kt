@@ -304,8 +304,10 @@ private fun AppRoot(activity: Activity) {
                 notice = "Akurasi GPS rendah (${loc.accuracy.roundToInt()} m). Pindah ke area terbuka lalu coba lagi."; return@launch
             }
             val dist = Geo.distanceM(loc.latitude, loc.longitude, office.lat, office.lng)
-            if (dist > office.radiusM) {
-                notice = "Anda berada ${dist.roundToInt()} m dari kantor. Absensi hanya bisa dalam radius ${office.radiusM.roundToInt()} m."; return@launch
+            // Absen pulang boleh dilakukan setelah karyawan meninggalkan area kantor.
+            // GPS tetap direkam dan diperiksa akurasi serta kesegarannya.
+            if (mode == Mode.CHECK_IN && dist > office.radiusM) {
+                notice = "Anda berada ${dist.roundToInt()} m dari kantor. Absen masuk hanya bisa dalam radius ${office.radiusM.roundToInt()} m."; return@launch
             }
             pendingLoc = PendingLocation(loc, dist)
             capture = mode
@@ -471,16 +473,10 @@ private fun AppRoot(activity: Activity) {
                 onRefresh = { scope.launch { busy = true; refresh(); busy = false } }, onLogout = { signOut() })
             is Screen.Home -> HomeScreen(s.emp, today, history, permissionHistory, overtimeHistory, overtimeToday,
                 onIn = { startAttendance(Mode.CHECK_IN, s.emp) }, onOut = { startAttendance(Mode.CHECK_OUT, s.emp) },
-                onStartOvertime = { reason -> scope.launch {
+                onStartOvertime = { reason, endTime -> scope.launch {
                     busy = true
-                    try { Repo.startOvertime(s.emp, reason); loadHome(s.emp); notice = "Lembur dimulai. Jangan lupa tekan Selesai Lembur setelah pekerjaan selesai." }
-                    catch (e: Exception) { notice = "Gagal memulai lembur: ${e.message}" }
-                    finally { busy = false }
-                } },
-                onFinishOvertime = { scope.launch {
-                    busy = true
-                    try { Repo.finishOvertime(s.emp.uid); loadHome(s.emp); notice = "Lembur selesai. Aktivitas telah tercatat dan HRD mendapat pemberitahuan." }
-                    catch (e: Exception) { notice = "Gagal menyelesaikan lembur: ${e.message}" }
+                    try { val otStatus = Repo.startOvertime(s.emp, reason, endTime); loadHome(s.emp); notice = if (otStatus == "hr_pending") "Pengajuan lembur tercatat. Tidak ada Mandor untuk kelompok Anda; HR akan memeriksa kemudian." else "Pengajuan lembur dikirim ke Mandor kelompok Anda." }
+                    catch (e: Exception) { notice = "Gagal mengajukan lembur: ${e.message}" }
                     finally { busy = false }
                 } },
                 onRequest = { category, startDate, endDate, reason, requestedTime, photo -> scope.launch {
@@ -692,7 +688,7 @@ private fun Centered(title: String, body: String, content: @Composable ColumnSco
 private fun HomeScreen(
     emp: Employee, today: com.google.firebase.firestore.DocumentSnapshot?, history: List<DayRecord>,
     permissions: List<PermissionRecord>, overtimes: List<OvertimeRecord>, overtimeToday: com.google.firebase.firestore.DocumentSnapshot?,
-    onIn: () -> Unit, onOut: () -> Unit, onStartOvertime: (String) -> Unit, onFinishOvertime: () -> Unit,
+    onIn: () -> Unit, onOut: () -> Unit, onStartOvertime: (String, String) -> Unit,
     onRequest: (String, String, String, String, String?, ByteArray?) -> Unit, onLogout: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -702,10 +698,39 @@ private fun HomeScreen(
     var showAbsence by remember { mutableStateOf(false) }
     var showOvertime by remember { mutableStateOf(false) }
     var overtimeReason by remember { mutableStateOf("") }
+    var overtimeEndTime by remember(emp.workEnd) { mutableStateOf(runCatching { LocalTime.parse(emp.workEnd).plusHours(4).format(DateTimeFormatter.ofPattern("HH:mm")) }.getOrDefault("20:00")) }
     var calendarYear by remember { mutableIntStateOf(LocalDate.now(Config.ZONE).year) }
     var holidayRows by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
     var calendarLoading by remember { mutableStateOf(false) }
     var calendarError by remember { mutableStateOf<String?>(null) }
+    var mandorRows by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
+    var mandorLoading by remember { mutableStateOf(false) }
+    var mandorActionId by remember { mutableStateOf<String?>(null) }
+    var mandorMessage by remember { mutableStateOf<String?>(null) }
+    val mandorScope = rememberCoroutineScope()
+    LaunchedEffect(emp.uid, emp.isCoordinator) {
+        if (emp.isCoordinator) {
+            runCatching { Repo.registerMandorNotificationToken() }
+            while (true) {
+                mandorLoading = mandorRows.isEmpty()
+                try { mandorRows = Repo.mandorOvertimes(); mandorMessage = null }
+                catch (e: Exception) { mandorMessage = e.message ?: "Gagal memuat pengajuan lembur tim." }
+                finally { mandorLoading = false }
+                delay(15_000)
+            }
+        } else { mandorRows = emptyList() }
+    }
+    fun decideMandorOvertime(id: String, decision: String) {
+        mandorScope.launch {
+            mandorActionId = id
+            try {
+                Repo.reviewMandorOvertime(id, decision)
+                mandorRows = Repo.mandorOvertimes()
+                mandorMessage = if (decision == "approved") "Pengajuan lembur berhasil disetujui." else "Pengajuan lembur ditolak."
+            } catch (e: Exception) { mandorMessage = e.message ?: "Keputusan gagal disimpan." }
+            finally { mandorActionId = null }
+        }
+    }
     LaunchedEffect(selectedTab, calendarYear) {
         if (selectedTab == 5) {
             calendarLoading = true
@@ -720,13 +745,21 @@ private fun HomeScreen(
     // Evaluasi jam pulang memakai zona waktu kantor (Asia/Jakarta). UI diperbarui
     // berkala agar tombol lembur baru muncul setelah jadwal pulang terlewati.
     var currentTime by remember { mutableStateOf(LocalTime.now(Config.ZONE)) }
-    LaunchedEffect(Unit) {
+    var liveOvertime by remember(overtimeToday?.id) { mutableStateOf(overtimeToday) }
+    LaunchedEffect(emp.uid) {
         while (true) {
-            delay(15_000)
             currentTime = LocalTime.now(Config.ZONE)
+            liveOvertime = try { Repo.activeOvertime(emp.uid) } catch (_: Exception) { liveOvertime }
+            delay(15_000)
         }
     }
     val afterWorkEnd = runCatching { !currentTime.isBefore(LocalTime.parse(emp.workEnd)) }.getOrDefault(false)
+    val otStatusForLock = liveOvertime?.getString("status") ?: "none"
+    val otEndTime = liveOvertime?.getString("endTime")
+    val clockOutLocked = otStatusForLock == "approved" && runCatching {
+        val end = LocalTime.parse(otEndTime ?: LocalTime.parse(emp.workEnd).plusHours(4).format(DateTimeFormatter.ofPattern("HH:mm")))
+        currentTime.isBefore(end.minusMinutes(5))
+    }.getOrDefault(true)
     Scaffold(
         containerColor = Warm,
         bottomBar = {
@@ -736,7 +769,7 @@ private fun HomeScreen(
                 NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 },
                     icon = { Text("▤", style = MaterialTheme.typography.titleLarge) }, label = { Text("Riwayat") })
                 // Tombol ABSEN adalah item ketiga pada menu bawah, bukan tombol di konten Beranda.
-                NavigationBarItem(selected = false, enabled = outTs == null,
+                NavigationBarItem(selected = false, enabled = outTs == null && !clockOutLocked,
                     onClick = { if (inTs == null) onIn() else onOut() },
                     icon = {
                         Box(Modifier.offset(y = (-5).dp).size(50.dp)
@@ -780,27 +813,74 @@ private fun HomeScreen(
                             OutlinedButton(onClick = { showAbsence = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Teal), border = androidx.compose.foundation.BorderStroke(1.dp, Teal)) { Text("PENGAJUAN IZIN", fontWeight = FontWeight.Bold) }
                         }
                     }
+                    if (emp.isCoordinator) {
+                        Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Teal)) {
+                            Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column {
+                                        Text("PERSETUJUAN LEMBUR TIM", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                        Text("Tugas Mandor / Koordinator", color = Navy, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                    Text("${mandorRows.size}", color = androidx.compose.ui.graphics.Color.White, modifier = Modifier
+                                        .background(Teal, androidx.compose.foundation.shape.CircleShape).padding(horizontal = 11.dp, vertical = 5.dp), fontWeight = FontWeight.Bold)
+                                }
+                                Text("Pengajuan lembur anggota tim Anda. Persetujuan dilakukan dari aplikasi ini.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                if (mandorLoading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
+                                mandorMessage?.let { Text(it, color = if (it.contains("gagal", true) || it.contains("error", true)) androidx.compose.ui.graphics.Color(0xFFB42318) else Muted, style = MaterialTheme.typography.bodySmall) }
+                                if (!mandorLoading && mandorRows.isEmpty()) Text("Tidak ada pengajuan lembur yang menunggu persetujuan.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                mandorRows.forEach { row ->
+                                    val requestId = row["_id"]?.toString().orEmpty()
+                                    Column(Modifier.fillMaxWidth().background(Warm, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(row["name"]?.toString().orEmpty().ifBlank { "Karyawan" }, color = Navy, fontWeight = FontWeight.Bold)
+                                        Text("${row["position"] ?: "—"} · ${row["workArea"] ?: "—"}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                        Text("Tanggal: ${row["date"] ?: "—"} · Target selesai: ${row["endTime"] ?: "—"} WIB", color = Ink, style = MaterialTheme.typography.bodySmall)
+                                        Text("Pekerjaan: ${row["reason"] ?: "—"}", color = Ink)
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(onClick = { decideMandorOvertime(requestId, "rejected") }, enabled = requestId.isNotBlank() && mandorActionId == null, modifier = Modifier.weight(1f)) { Text(if (mandorActionId == requestId) "Memproses…" else "Tolak") }
+                                            Button(onClick = { decideMandorOvertime(requestId, "approved") }, enabled = requestId.isNotBlank() && mandorActionId == null, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Teal)) { Text(if (mandorActionId == requestId) "Memproses…" else "Setujui") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     run {
-                        val otStatus = overtimeToday?.getString("status") ?: "none"
-                        val showOvertimePrompt = afterWorkEnd && outTs == null && otStatus != "active" && otStatus != "completed"
+                        val otStatus = liveOvertime?.getString("status") ?: "none"
+                        val showOvertimePrompt = afterWorkEnd && outTs == null && otStatus !in listOf("pending", "approved", "active", "completed", "hr_pending", "completed_pending_hr", "hr_confirmed", "completed_hr_confirmed")
                         // Kartu lembur tidak ditampilkan sebelum jam pulang. Setelah jam pulang,
                         // karyawan memilih Absen Pulang atau mulai Lembur.
-                        if (showOvertimePrompt || otStatus == "active" || (afterWorkEnd && otStatus == "completed")) {
+                        if (showOvertimePrompt || otStatus in listOf("pending", "approved", "active", "completed", "hr_pending", "completed_pending_hr", "hr_confirmed", "completed_hr_confirmed")) {
                             Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFFFFF7E8)), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFE9C46A))) {
                                 Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                     Text("LEMBUR", color = androidx.compose.ui.graphics.Color(0xFF8A5A00), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                     when {
-                                        otStatus == "active" -> {
-                                            Text("Lembur sedang berlangsung", color = Navy, fontWeight = FontWeight.SemiBold)
-                                            Text("Mulai: ${overtimeToday?.getTimestamp("startAt")?.let { Repo.fmt(it) } ?: "Menunggu waktu server"} WIB", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                            Button(onClick = onFinishOvertime, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("SELESAI LEMBUR") }
+                                        otStatus == "pending" -> {
+                                            Text("Menunggu persetujuan Mandor kelompok Anda", color = Navy, fontWeight = FontWeight.SemiBold)
+                                            Text("Pekerjaan: ${liveOvertime?.getString("reason") ?: "—"} · Rencana selesai ${liveOvertime?.getString("endTime") ?: "—"} WIB", color = Muted, style = MaterialTheme.typography.bodySmall)
                                         }
+                                        otStatus == "hr_pending" || otStatus == "hr_confirmed" -> {
+                                            Text(if (otStatus == "hr_confirmed") "Lembur telah diperiksa HR" else "Lembur tercatat · menunggu pemeriksaan HR", color = Navy, fontWeight = FontWeight.SemiBold)
+                                            Text("Tidak ada Mandor yang ditugaskan. Anda dapat absen pulang 5 menit sebelum ${liveOvertime?.getString("endTime") ?: "—"} WIB.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                            if (clockOutLocked) Text("Absen pulang lembur belum aktif.", color = androidx.compose.ui.graphics.Color(0xFFB45309), fontWeight = FontWeight.SemiBold)
+                                            else Button(onClick = onOut, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Teal)) { Text("ABSEN PULANG") }
+                                        }
+                                        otStatus == "completed_pending_hr" -> Text("Lembur selesai · menunggu pemeriksaan HR", color = Navy, fontWeight = FontWeight.SemiBold)
+                                        otStatus == "hr_confirmed" || otStatus == "completed_hr_confirmed" -> Text("Lembur telah diperiksa HR", color = Navy, fontWeight = FontWeight.SemiBold)
+                                        otStatus == "approved" || otStatus == "active" -> {
+                                            Text("Lembur disetujui Mandor", color = Navy, fontWeight = FontWeight.SemiBold)
+                                            Text("Rencana selesai ${otEndTime ?: "—"} WIB. Tombol absen pulang aktif 5 menit sebelum waktu tersebut.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                            if (clockOutLocked) Text("Absen pulang sementara terkunci.", color = androidx.compose.ui.graphics.Color(0xFFB45309), fontWeight = FontWeight.SemiBold)
+                                            else Button(onClick = onOut, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Teal)) { Text("ABSEN PULANG") }
+                                        }
+                                        otStatus == "rejected" -> Text("Pengajuan lembur ditolak Mandor. Silakan hubungi Mandor/HR.", color = androidx.compose.ui.graphics.Color(0xFFB42318), fontWeight = FontWeight.SemiBold)
                                         otStatus == "completed" -> Text("Lembur selesai · tercatat untuk HRD", color = Navy, fontWeight = FontWeight.SemiBold)
                                         else -> {
                                             Text("Anda telah melewati jam absen, apakah anda lembur?", color = Navy, fontWeight = FontWeight.SemiBold)
                                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                                 Button(onClick = { if (inTs == null) onIn() else onOut() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Teal)) { Text("ABSEN") }
-                                                Button(onClick = { showOvertime = true }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("LEMBUR") }
+                                                Button(onClick = { showOvertime = true }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("AJUKAN LEMBUR") }
                                             }
                                         }
                                     }
@@ -874,9 +954,13 @@ private fun HomeScreen(
             Text("Belgindo Attend · Data kehadiran tersinkron", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
-    if (showOvertime) AlertDialog(onDismissRequest = { showOvertime = false }, title = { Text("Mulai Lembur") },
-        text = { OutlinedTextField(value = overtimeReason, onValueChange = { overtimeReason = it }, label = { Text("Alasan lembur") }, minLines = 3) },
-        confirmButton = { TextButton(onClick = { val r = overtimeReason.trim(); if (r.isNotEmpty()) { showOvertime = false; overtimeReason = ""; onStartOvertime(r) } }) { Text("Mulai") } },
+    if (showOvertime) AlertDialog(onDismissRequest = { showOvertime = false }, title = { Text("Pengajuan Lembur") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(value = overtimeReason, onValueChange = { overtimeReason = it }, label = { Text("Pekerjaan") }, minLines = 3)
+            OutlinedTextField(value = overtimeEndTime, onValueChange = { v -> if (v.length <= 5 && v.all { it.isDigit() || it == ':' }) overtimeEndTime = v }, label = { Text("Jam Selesai Lembur (HH:mm)") }, singleLine = true)
+            Text("Default: 4 jam setelah jadwal pulang (${runCatching { LocalTime.parse(emp.workEnd).plusHours(4).format(DateTimeFormatter.ofPattern("HH:mm")) }.getOrDefault("20:00")} WIB).", color = Muted, style = MaterialTheme.typography.bodySmall)
+        } },
+        confirmButton = { TextButton(onClick = { val r = overtimeReason.trim(); val t = overtimeEndTime.trim(); if (r.isNotEmpty() && runCatching { LocalTime.parse(t); true }.getOrDefault(false)) { showOvertime = false; overtimeReason = ""; onStartOvertime(r, t) } }) { Text("Kirim Pengajuan") } },
         dismissButton = { TextButton(onClick = { showOvertime = false }) { Text("Batal") } })
     if (showAbsence) UnifiedRequestDialog(emp, onDismiss = { showAbsence = false }, onSubmit = { category, startDate, endDate, reason, time, photo -> showAbsence = false; onRequest(category, startDate, endDate, reason, time, photo) })
 }
@@ -966,7 +1050,7 @@ private fun UnifiedRequestDialog(
     onSubmit: (String, String, String, String, String?, ByteArray?) -> Unit
 ) {
     val ctx = LocalContext.current
-    val categories = listOf("Datang Terlambat", "Tidak Masuk", "Cuti")
+    val categories = listOf("Datang Terlambat", "Izin Pulang Lebih Cepat", "Tidak Masuk", "Cuti")
     var category by remember { mutableStateOf(categories[0]) }
     var expanded by remember { mutableStateOf(false) }
     var reason by remember { mutableStateOf("") }
@@ -1003,6 +1087,7 @@ private fun UnifiedRequestDialog(
     }
 
     val isLate = category == "Datang Terlambat"
+    val isEarlyOut = category == "Izin Pulang Lebih Cepat"
     val validTime = try { LocalTime.parse(requestedTime).isAfter(LocalTime.of(0, 0)) } catch (_: Exception) { false }
     AlertDialog(
         onDismissRequest = onDismiss, title = { Text("Pengajuan Izin") },
@@ -1025,7 +1110,7 @@ private fun UnifiedRequestDialog(
                 value = startDate, onValueChange = {}, readOnly = true, label = { Text(if (isLate) "Tanggal kedatangan" else "Tanggal mulai") },
                 modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton({ chooseDate(startDate) { startDate = it; if (endDate < it) endDate = it } }) { Text("Kalender") } }
             )
-            if (!isLate) OutlinedTextField(
+            if (!isLate && !isEarlyOut) OutlinedTextField(
                 value = endDate, onValueChange = {}, readOnly = true, label = { Text("Tanggal sampai") },
                 modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton({ chooseDate(endDate) { endDate = it } }) { Text("Kalender") } }
             )
@@ -1034,7 +1119,7 @@ private fun UnifiedRequestDialog(
                 label = "Jam kedatangan", placeholder = "HH:mm", modifier = Modifier.fillMaxWidth(),
                 isError = requestedTime.length == 5 && !validTime
             )
-            OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text(if (category == "Cuti") "Alasan cuti" else "Alasan") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text(when (category) { "Cuti" -> "Alasan cuti"; "Izin Pulang Lebih Cepat" -> "Alasan pulang lebih cepat"; else -> "Alasan" }) }, minLines = 2, modifier = Modifier.fillMaxWidth())
             Text("Foto pendukung dokumen (opsional, maks. 2 MB)", color = Ink, style = MaterialTheme.typography.labelLarge)
             Text(photoLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1046,7 +1131,7 @@ private fun UnifiedRequestDialog(
         confirmButton = {
             TextButton(
                 enabled = reason.isNotBlank() && startDate <= endDate && (!isLate || validTime),
-                onClick = { onSubmit(category, startDate, endDate, reason.trim(), if (isLate) requestedTime else null, photo) }
+                onClick = { onSubmit(category, startDate, if (isEarlyOut) startDate else endDate, reason.trim(), if (isLate) requestedTime else null, photo) }
             ) { Text("Kirim") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
