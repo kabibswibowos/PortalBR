@@ -8,7 +8,7 @@ const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/
 const admin = require('firebase-admin');
 const { defineSecret } = require('firebase-functions/params');
 const { createClient } = require('@supabase/supabase-js');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 
 initializeApp();
 const db = getFirestore();
@@ -577,6 +577,18 @@ exports.unregisterManagerDeviceToken = onCall({ region: 'asia-southeast1' }, asy
   return { ok: true };
 });
 
+
+function teamGroupKey(employee) {
+  const norm = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase('id-ID').replace(/\s+/g, ' ');
+  return createHash('sha256').update(`${norm(employee.position)}\u001f${norm(employee.workArea || employee.jobSection || employee.subPosition || employee.section || employee.department)}`).digest('hex');
+}
+async function teamCoordinatorFor(employee) {
+  const key = teamGroupKey(employee);
+  const all = await db.collection('employees').where('status', '==', 'active').get();
+  const match = all.docs.find(doc => doc.get('isCoordinator') === true && teamGroupKey(doc.data()) === key);
+  return match || null;
+}
+
 async function requireCoordinator(uid) {
   const snap = await db.collection('employees').doc(uid).get();
   if (!snap.exists || snap.get('status') !== 'active' || snap.get('isCoordinator') !== true)
@@ -590,8 +602,11 @@ exports.getManagerTeam = onCall({ region: 'asia-southeast1', timeoutSeconds: 30 
   await requireCoordinator(managerUid);
   const today = localParts();
   const date = `${today.year}-${today.month}-${today.day}`;
-  const members = await db.collection('employees').where('managerUid', '==', managerUid).get();
-  const rows = await Promise.all(members.docs.filter(doc => doc.get('status') === 'active').map(async doc => {
+  const managerSnap = await db.collection('employees').doc(managerUid).get();
+  const groupKey = teamGroupKey(managerSnap.data() || {});
+  const allEmployees = await db.collection('employees').where('status', '==', 'active').get();
+  const members = allEmployees.docs.filter(doc => doc.id !== managerUid && doc.get('isCoordinator') !== true && teamGroupKey(doc.data()) === groupKey);
+  const rows = await Promise.all(members.map(async doc => {
     const e = doc.data();
     const attendance = await db.collection('attendance').doc(`${doc.id}_${date.replace(/-/g, '')}`).get();
     const [late, absence, verification] = await Promise.all([
@@ -636,7 +651,8 @@ exports.verifyTeamPresence = onCall({ region: 'asia-southeast1', timeoutSeconds:
   const note = String(request.data?.note || '').trim().slice(0, 500);
   if (!employeeUid || !['present', 'not_found', 'excused'].includes(status)) fail('invalid-argument', 'Data pemeriksaan tidak valid.');
   const emp = await db.collection('employees').doc(employeeUid).get();
-  if (!emp.exists || emp.get('managerUid') !== managerUid) fail('permission-denied', 'Karyawan bukan anggota tim Anda.');
+  const manager = await db.collection('employees').doc(managerUid).get();
+  if (!emp.exists || !manager.exists || teamGroupKey(emp.data()) !== teamGroupKey(manager.data())) fail('permission-denied', 'Karyawan bukan anggota bagian/posisi Anda.');
   const p = localParts();
   const date = `${p.year}-${p.month}-${p.day}`;
   const summaryRef = db.collection('team_verifications').doc(`${employeeUid}_${date.replace(/-/g, '')}`);
@@ -659,7 +675,8 @@ exports.confirmTeamOvertime = onCall({ region: 'asia-southeast1', timeoutSeconds
     if (!snap.exists || snap.get('status') !== 'completed') fail('failed-precondition', 'Lembur belum selesai atau tidak ditemukan.');
     const employeeRef = db.collection('employees').doc(String(snap.get('uid') || ''));
     const employeeSnap = await tx.get(employeeRef);
-    if (!employeeSnap.exists || employeeSnap.get('managerUid') !== managerUid) fail('permission-denied', 'Lembur bukan milik anak buah Anda.');
+    const managerSnap = await tx.get(db.collection('employees').doc(managerUid));
+    if (!employeeSnap.exists || !managerSnap.exists || teamGroupKey(employeeSnap.data()) !== teamGroupKey(managerSnap.data())) fail('permission-denied', 'Lembur bukan milik anak buah Anda.');
     tx.update(ref, { managerConfirmed: true, managerConfirmedBy: managerUid, managerConfirmedAt: FieldValue.serverTimestamp() });
   });
   return { ok: true };
@@ -670,7 +687,8 @@ async function notifyManagerForPermission(snap, kind) {
   const employeeUid = String(d.uid || '');
   if (!employeeUid) return;
   const employee = await db.collection('employees').doc(employeeUid).get();
-  const managerUid = employee.get('managerUid');
+  const managerSnap = await teamCoordinatorFor(employee.data() || {});
+  const managerUid = managerSnap?.id;
   if (!managerUid) return;
   const tokenDoc = await db.collection('employee_devices').doc(managerUid).get();
   const token = tokenDoc.get('fcmToken');
@@ -701,7 +719,8 @@ async function notifyManagerOvertime(snap, phase) {
   const employeeUid = String(d.uid || '');
   if (!employeeUid) return;
   const employee = await db.collection('employees').doc(employeeUid).get();
-  const managerUid = employee.get('managerUid');
+  const managerSnap = await teamCoordinatorFor(employee.data() || {});
+  const managerUid = managerSnap?.id;
   if (!managerUid) return;
   const tokenDoc = await db.collection('employee_devices').doc(managerUid).get();
   const token = tokenDoc.get('fcmToken');

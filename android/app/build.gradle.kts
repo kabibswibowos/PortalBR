@@ -12,8 +12,8 @@ android {
         applicationId = "com.belgindorayaabsen"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.4.0"
+        versionCode = 10
+        versionName = "1.4.1"
     }
     val ksFile = System.getenv("KEYSTORE_FILE")
     if (ksFile != null) {
