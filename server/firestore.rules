@@ -8,6 +8,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Kalender Indonesia: semua akun login boleh membaca; penulisan hanya dari Desktop HR/Admin SDK.
+    match /holidays/{holidayId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
     // Data awal pendaftaran hanya identitas/KTP. HRD mengubah status/jadwal/gate melalui Admin SDK.
     match /employees/{uid} {
       allow read: if request.auth != null && request.auth.uid == uid;

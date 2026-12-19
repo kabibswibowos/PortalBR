@@ -57,10 +57,6 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <service android:name=".HrMessagingService" android:exported="false">
-            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
-        </service>
-
         <receiver android:name=".Reminders$AlarmReceiver" android:exported="false" />
         <receiver android:name=".Reminders$BootReceiver" android:exported="true">
             <intent-filter>

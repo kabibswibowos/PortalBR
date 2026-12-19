@@ -38,10 +38,9 @@ data class Employee(
     val status: String,          // pending | invited | face_ready | active | inactive
     val workStart: String,       // "08:00"
     val workEnd: String,         // "16:00"
+    val workDays: List<Int> = emptyList(), // ISO weekday: Senin=1 ... Minggu=7
     val deviceId: String,
     val employeeId: String,
-    val isCoordinator: Boolean,
-    val managerUid: String,
     val masterPhoto: String,
     val interviewAt: Timestamp?,
     val interviewNote: String,
@@ -65,10 +64,9 @@ data class Employee(
                 status = d.getString("status") ?: "pending",
                 workStart = d.getString("workStart") ?: "08:00",
                 workEnd = d.getString("workEnd") ?: "16:00",
+                workDays = ((d.get("workDays") ?: d.get("workingDays")) as? List<*>)?.mapNotNull { (it as? Number)?.toInt()?.takeIf { n -> n in 1..7 } }?.distinct()?.sorted() ?: emptyList(),
                 deviceId = d.getString("deviceId") ?: "",
                 employeeId = d.getString("employeeId") ?: "",
-                isCoordinator = d.getBoolean("isCoordinator") ?: false,
-                managerUid = d.getString("managerUid") ?: "",
                 masterPhoto = d.getString("masterPhoto") ?: "",
                 interviewAt = d.getTimestamp("interviewAt"),
                 interviewNote = d.getString("interviewNote") ?: "",
@@ -120,12 +118,3 @@ object NameFmt {
         return sb.toString()
     }
 }
-
-
-data class TeamMember(
-    val uid: String, val name: String, val position: String, val employeeId: String,
-    val checkInAt: Long?, val checkOutAt: Long?, val approvedLeave: Boolean,
-    val leaveCategory: String, val pendingAbsenceStatus: String, val pendingAbsenceCategory: String,
-    val lateRequestStatus: String, val verificationStatus: String, val verificationNote: String,
-    val overtimeId: String, val overtimeStatus: String, val overtimeManagerConfirmed: Boolean
-)
