@@ -1,3 +1,4 @@
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -8,6 +9,7 @@ plugins {
 android {
     namespace = "com.belgindorayaabsen"
     compileSdk = 36
+
     defaultConfig {
         applicationId = "com.belgindorayaabsen"
         minSdk = 26
@@ -15,7 +17,9 @@ android {
         versionCode = 10
         versionName = "1.4.2"
     }
+
     val ksFile = System.getenv("KEYSTORE_FILE")
+
     if (ksFile != null) {
         signingConfigs {
             create("release") {
@@ -26,31 +30,50 @@ android {
             }
         }
     }
+
     buildTypes {
         release {
-            if (ksFile != null) signingConfig = signingConfigs.getByName("release")
+            if (ksFile != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+
             isMinifyEnabled = false
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
-    androidResources { noCompress += "tflite" }
+
+    buildFeatures {
+        compose = true
+    }
+
+    androidResources {
+        noCompress += "tflite"
+    }
 }
 
 dependencies {
+    // Firebase
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-functions")
+    implementation("com.google.firebase:firebase-messaging")
 
+    // Google Credentials
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 
+    // Jetpack Compose
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
@@ -60,6 +83,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
 
+    // CameraX
     val camerax = "1.3.4"
     implementation("androidx.camera:camera-core:$camerax")
     implementation("androidx.camera:camera-camera2:$camerax")
@@ -68,13 +92,25 @@ dependencies {
     implementation("com.google.guava:guava:33.3.1-android")
     implementation("androidx.camera:camera-view:$camerax")
 
+    // ML Kit
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("com.google.mlkit:text-recognition:16.0.1")
+
+    // TensorFlow Lite
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
+    // Location
     implementation("com.google.android.gms:play-services-location:21.3.0")
+
+    // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+
+    // Networking
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // QR / Barcode
     implementation("com.google.zxing:core:3.5.3")
+
+    // Image loading
     implementation("io.coil-kt:coil-compose:2.7.0")
 }
