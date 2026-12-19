@@ -3,6 +3,8 @@
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
+const admin = require('firebase-admin');
 const { defineSecret } = require('firebase-functions/params');
 const { createClient } = require('@supabase/supabase-js');
 const { randomUUID } = require('node:crypto');
@@ -11,6 +13,7 @@ initializeApp();
 const db = getFirestore();
 const SUPABASE_URL = defineSecret('SUPABASE_URL');
 const SUPABASE_SERVICE_ROLE_KEY = defineSecret('SUPABASE_SERVICE_ROLE_KEY');
+const BUCKET = 'absensi';
 const ZONE = 'Asia/Jakarta';
 
 function fail(code, message) { throw new HttpsError(code, message); }
@@ -35,6 +38,86 @@ function distanceMeters(lat1, lon1, lat2, lon2) {
   return 6371000 * 2 * Math.asin(Math.sqrt(a));
 }
 
+
+async function requireHr(request) {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Silakan login terlebih dahulu.');
+  const snap = await db.collection('hr_admins').doc(request.auth.uid).get();
+  if (!snap.exists || snap.get('active') !== true) {
+    throw new HttpsError('permission-denied', 'Akun tidak memiliki hak HR/Admin aktif.');
+  }
+  return request.auth.uid;
+}
+
+function headers() {
+  const key = SUPABASE_SERVICE_ROLE_KEY.value();
+  return { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+}
+
+async function deleteStorageObjects(paths) {
+  const clean = [...new Set(paths.filter(p => typeof p === 'string' && p.trim()).map(p => p.replace(/^\/+/, '')))];
+  for (let i = 0; i < clean.length; i += 100) {
+    const response = await fetch(`${SUPABASE_URL.value()}/storage/v1/object/${BUCKET}`, {
+      method: 'DELETE', headers: headers(), body: JSON.stringify({ prefixes: clean.slice(i, i + 100) })
+    });
+    if (!response.ok) throw new Error(`Supabase Storage delete gagal (${response.status}): ${await response.text()}`);
+  }
+  return clean.length;
+}
+
+async function listStorage(prefix) {
+  const out = []; let offset = 0;
+  while (true) {
+    const response = await fetch(`${SUPABASE_URL.value()}/storage/v1/object/list/${BUCKET}`, {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify({ prefix, limit: 100, offset, sortBy: { column: 'name', order: 'asc' } })
+    });
+    if (!response.ok) throw new Error(`Supabase Storage list gagal (${response.status}): ${await response.text()}`);
+    const items = await response.json(); out.push(...items);
+    if (items.length < 100) return out;
+    offset += 100;
+  }
+}
+
+async function cleanupOldPhotos(today = new Date()) {
+  const jakarta = new Date(today.toLocaleString('en-US', { timeZone: 'Asia/Jakarta' }));
+  if (jakarta.getDate() < 10) return 0;
+  const current = `${jakarta.getFullYear()}-${String(jakarta.getMonth() + 1).padStart(2, '0')}`;
+  let deleted = 0;
+  for (const root of ['attendance', 'attempts']) {
+    const folders = (await listStorage(root)).filter(x => x.id == null).map(x => x.name)
+      .filter(x => /^\d{4}-\d{2}$/.test(x) && x < current).sort();
+    for (const month of folders) {
+      const files = (await listStorage(`${root}/${month}`)).filter(x => x.id != null)
+        .map(x => `${root}/${month}/${x.name}`);
+      deleted += await deleteStorageObjects(files);
+    }
+  }
+  await db.collection('config').doc('cleanup').set({
+    lastRun: current, deleted, at: admin.firestore.FieldValue.serverTimestamp()
+  }, { merge: true });
+  return deleted;
+}
+
+
+// Pelamar menjawab melalui respondToInterview pada backend/functions.
+
+// Pelamar hanya dapat mengonfirmasi undangan miliknya sendiri.
+exports.respondToInterview = onCall({ region: 'asia-southeast1' }, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login terlebih dahulu.');
+  const response = String(request.data?.response || '');
+  if (!['attending', 'cannot_attend'].includes(response)) fail('invalid-argument', 'Jawaban interview tidak valid.');
+  const ref = db.collection('employees').doc(request.auth.uid);
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) fail('not-found', 'Pendaftaran tidak ditemukan.');
+    const d = snap.data();
+    if (d.status !== 'invited' || !d.interviewAt) fail('failed-precondition', 'Tidak ada undangan interview aktif.');
+    if (d.interviewAt.toMillis() < Date.now() - 24 * 60 * 60 * 1000) fail('failed-precondition', 'Jadwal interview sudah lewat. Hubungi HR.');
+    tx.update(ref, { interviewResponse: response, interviewRespondedAt: FieldValue.serverTimestamp(),
+      faceEnrollmentUntil: FieldValue.delete() });
+  });
+  return { ok: true, response };
+});
 
 exports.cleanupUnreferencedPhoto = onCall({
   region: 'asia-southeast1',
@@ -251,4 +334,139 @@ exports.submitAttendance = onCall({
     timestampMillis: timestamp.toMillis(),
     distanceM: Math.round(distance * 100) / 100
   };
+});
+
+
+// ===== HR Portal: alur rekrutmen, aktivasi, ID karyawan, dan retensi =====
+exports.scheduleInterview = onCall({ region: 'asia-southeast1' }, async request => {
+  await requireHr(request);
+  const uid = String(request.data?.uid || '');
+  const millis = Number(request.data?.interviewAtMillis);
+  const note = String(request.data?.note || '').trim();
+  if (!uid || !Number.isFinite(millis) || millis <= Date.now() || !note)
+    throw new HttpsError('invalid-argument', 'UID, jadwal masa depan, dan lokasi/catatan wajib diisi.');
+  const ref = db.collection('employees').doc(uid);
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError('not-found', 'Data pendaftar tidak ditemukan.');
+  const status = snap.get('status');
+  const response = snap.get('interviewResponse');
+  if (!(status === 'pending' || (status === 'invited' && response === 'cannot_attend')))
+    throw new HttpsError('failed-precondition', 'Pendaftar harus pending atau meminta penjadwalan ulang.');
+  await ref.update({ status: 'invited', interviewAt: admin.firestore.Timestamp.fromMillis(millis),
+    interviewNote: note, interviewResponse: 'pending', interviewRespondedAt: admin.firestore.FieldValue.delete(),
+    faceEnrollmentUntil: admin.firestore.FieldValue.delete() });
+  return { ok: true };
+});
+
+exports.openFaceEnrollment = onCall({ region: 'asia-southeast1' }, async request => {
+  await requireHr(request);
+  const uid = String(request.data?.uid || '');
+  if (!uid) throw new HttpsError('invalid-argument', 'UID pendaftar wajib diisi.');
+  const ref = db.collection('employees').doc(uid);
+  const until = await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError('not-found', 'Data pendaftar tidak ditemukan.');
+    const d = snap.data();
+    if (d.status !== 'invited' || d.interviewResponse !== 'attending')
+      throw new HttpsError('failed-precondition', 'Pendaftar harus mengonfirmasi hadir terlebih dahulu.');
+    if (!d.interviewAt || d.interviewAt.toMillis() > Date.now())
+      throw new HttpsError('failed-precondition', 'Pendaftaran wajah hanya dapat dibuka saat jadwal interview tiba.');
+    if (d.faceEmbedding || d.masterPhoto || d.faceRegisteredAt)
+      throw new HttpsError('already-exists', 'Data wajah sudah tersedia.');
+    const expires = admin.firestore.Timestamp.fromMillis(Date.now() + 2 * 60 * 60 * 1000);
+    tx.update(ref, { faceEnrollmentUntil: expires });
+    return expires.toMillis();
+  });
+  return { ok: true, faceEnrollmentUntilMillis: until };
+});
+
+exports.activateApplicant = onCall({ region: 'asia-southeast1' }, async request => {
+  await requireHr(request);
+  const uid = String(request.data?.uid || '');
+  const position = String(request.data?.position || '').trim();
+  const workArea = String(request.data?.workArea || '').trim();
+  const workStart = String(request.data?.workStart || '');
+  const workEnd = String(request.data?.workEnd || '');
+  const validTime = v => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
+  if (!uid || !position || !validTime(workStart) || !validTime(workEnd))
+    throw new HttpsError('invalid-argument', 'Jabatan, area kerja, dan jam kerja HH:mm wajib diisi.');
+  const ref = db.collection('employees').doc(uid);
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError('not-found', 'Data pendaftar tidak ditemukan.');
+    const d = snap.data();
+    if (d.status !== 'face_ready' || !d.faceEmbedding || !d.masterPhoto)
+      throw new HttpsError('failed-precondition', 'Aktivasi hanya setelah wajah berhasil diregistrasi.');
+    tx.update(ref, { status: 'active', position, workArea, workStart, workEnd,
+      faceEnrollmentUntil: admin.firestore.FieldValue.delete(), activatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      activatedBy: request.auth.uid });
+  });
+  return { ok: true };
+});
+
+exports.createEmployeeId = onCall({ region: 'asia-southeast1', maxInstances: 10 }, async request => {
+  await requireHr(request);
+  const uid = String(request.data?.uid || '');
+  if (!uid || uid.length > 128) throw new HttpsError('invalid-argument', 'UID karyawan tidak valid.');
+  const crypto = require('node:crypto');
+  const employeeRef = db.collection('employees').doc(uid);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const result = await db.runTransaction(async tx => {
+      const empSnap = await tx.get(employeeRef);
+      if (!empSnap.exists) throw new HttpsError('not-found', 'Data karyawan tidak ditemukan.');
+      const emp = empSnap.data();
+      if (emp.employeeId) return { employeeId: emp.employeeId, created: false };
+      const letters = String(emp.position || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2);
+      if (letters.length !== 2) throw new HttpsError('failed-precondition', 'Jabatan harus memiliki minimal dua huruf.');
+      if (emp.status !== 'active') throw new HttpsError('failed-precondition', 'ID hanya dapat dibuat untuk karyawan aktif.');
+      const employeeId = `BR${letters}-${String(crypto.randomInt(0, 1000000)).padStart(6, '0')}`;
+      const registryRef = db.collection('employee_ids').doc(employeeId);
+      const registry = await tx.get(registryRef);
+      if (registry.exists) return { collision: true };
+      tx.create(registryRef, { uid, employeeId, createdAt: admin.firestore.FieldValue.serverTimestamp(), createdBy: request.auth.uid });
+      tx.update(employeeRef, { employeeId, employeeIdCreatedAt: admin.firestore.FieldValue.serverTimestamp(), employeeIdCreatedBy: request.auth.uid });
+      return { employeeId, created: true };
+    });
+    if (!result.collision) return { ok: true, ...result };
+  }
+  throw new HttpsError('resource-exhausted', 'Tidak berhasil mendapatkan nomor ID unik. Coba kembali.');
+});
+
+exports.rejectApplicant = onCall({ secrets: [SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY], region: 'asia-southeast1' }, async request => {
+  await requireHr(request);
+  const uid = String(request.data?.uid || '');
+  if (!uid) throw new HttpsError('invalid-argument', 'UID pendaftar wajib diisi.');
+  const ref = db.collection('employees').doc(uid);
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError('not-found', 'Data pendaftar tidak ditemukan.');
+  const data = snap.data();
+  if (data.status !== 'pending') throw new HttpsError('failed-precondition', 'Hanya pendaftar pending yang dapat ditolak.');
+  const paths = [data.ktpPhoto, data.masterPhoto, `master/${uid}.jpg`].filter(Boolean);
+  await deleteStorageObjects(paths);
+  // Hapus seluruh data pendaftaran; tidak membuat tombstone atau menyimpan data pribadi.
+  await ref.delete();
+  return { ok: true };
+});
+
+exports.resetEmployeeFace = onCall({ secrets: [SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY], region: 'asia-southeast1' }, async request => {
+  await requireHr(request);
+  const uid = String(request.data?.uid || '');
+  if (!uid) throw new HttpsError('invalid-argument', 'UID karyawan wajib diisi.');
+  const ref = db.collection('employees').doc(uid);
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError('not-found', 'Data karyawan tidak ditemukan.');
+  await deleteStorageObjects([snap.get('masterPhoto'), `master/${uid}.jpg`]);
+  await ref.delete(); // Riwayat absensi Firestore sengaja tidak dihapus.
+  return { ok: true };
+});
+
+exports.purgeOldPhotos = onSchedule({
+  schedule: '0 2 10 * *', timeZone: 'Asia/Jakarta', region: 'asia-southeast1',
+  secrets: [SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY]
+}, async () => { await cleanupOldPhotos(); });
+
+exports.runPhotoPurgeNow = onCall({ secrets: [SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY], region: 'asia-southeast1' }, async request => {
+  await requireHr(request);
+  const deleted = await cleanupOldPhotos();
+  return { deleted };
 });
