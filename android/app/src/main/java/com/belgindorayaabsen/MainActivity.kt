@@ -286,6 +286,9 @@ private fun AppRoot(activity: Activity) {
     fun onCaptured(mode: Mode, r: CaptureResult) = scope.launch {
         capture = null
         busy = true
+        // Simpan referensi karyawan di luar blok try agar tetap tersedia
+        // saat catch memeriksa apakah absensi sebenarnya sudah tersimpan.
+        var recoveryEmployee = (screen as? Screen.Home)?.emp
         try {
             val u = Repo.user ?: return@launch
             if (mode == Mode.REGISTER) {
@@ -318,6 +321,7 @@ private fun AppRoot(activity: Activity) {
             }
             val s = screen as? Screen.Home ?: return@launch
             val emp = s.emp
+            recoveryEmployee = emp
             val type = if (mode == Mode.CHECK_IN) "checkIn" else "checkOut"
             val pending = pendingLoc ?: return@launch
             val loc = pending.location
@@ -369,7 +373,9 @@ private fun AppRoot(activity: Activity) {
         } catch (e: Exception) {
             // Setelah respons callable gagal, periksa dokumen attendance dari SERVER
             // sebelum menampilkan kegagalan atau mengizinkan pengguna mencoba lagi.
-            val latest = try { Repo.todayServer(emp.uid) } catch (_: Exception) { null }
+            val latest = try {
+                recoveryEmployee?.let { Repo.todayServer(it.uid) }
+            } catch (_: Exception) { null }
             val savedAt = when (mode) {
                 Mode.CHECK_IN -> latest?.getTimestamp("checkIn.ts")
                 Mode.CHECK_OUT -> latest?.getTimestamp("checkOut.ts")
@@ -382,7 +388,9 @@ private fun AppRoot(activity: Activity) {
                 } else {
                     "Absen pulang ternyata sudah tersimpan pukul ${Repo.fmt(savedAt)}. Riwayat telah diperbarui."
                 }
-                try { history = Repo.history(emp.uid, emp) } catch (_: Exception) { }
+                recoveryEmployee?.let { employee ->
+                    try { history = Repo.history(employee.uid, employee) } catch (_: Exception) { }
+                }
             } else {
                 val serverMessage = (e as? FirebaseFunctionsException)?.message
                     ?.substringAfter(": ")?.takeIf { it.isNotBlank() }
