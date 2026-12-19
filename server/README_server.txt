@@ -42,3 +42,16 @@ CATATAN BUILD
 - Sumber Android berada di folder Android/android.
 - APK tidak dibangun dalam sesi revisi ini. Build perlu dijalankan melalui Android Studio atau GitHub Actions setelah backend dideploy.
 - Firestore Rules dan Supabase SQL lama tidak diubah oleh revisi ini. Face enrollment tetap mengikuti aturan yang sudah ada: HR membuka faceEnrollmentUntil, lalu aplikasi pelamar mengirim data wajah.
+
+
+PEMBARUAN 1.3.3 - PENGAJUAN IZIN
+--------------------------------
+Sebelum APK karyawan 1.3.3 dipasang, deploy callable dan Firestore Rules:
+
+  firebase deploy --only functions:submitPermissionRequest,firestore:rules
+
+Pengajuan tidak masuk/cuti dan datang terlambat sekarang dibuat melalui callable
+submitPermissionRequest. Callable menggunakan transaksi dan dokumen pengunci
+permission_request_locks agar satu karyawan tidak dapat memiliki lebih dari satu
+pengajuan aktif pada tanggal yang sama sebelum HR menyetujui/menolak pengajuan.
+Rules menolak pembuatan dokumen pengajuan langsung dari APK lama/baru.

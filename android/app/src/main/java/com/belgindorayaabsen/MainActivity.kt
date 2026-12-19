@@ -119,7 +119,7 @@ private fun AppRoot(activity: Activity) {
     }
     var today by remember { mutableStateOf<com.google.firebase.firestore.DocumentSnapshot?>(null) }
     var history by remember { mutableStateOf<List<DayRecord>>(emptyList()) }
-    var absenceHistory by remember { mutableStateOf<List<AbsenceRecord>>(emptyList()) }
+    var permissionHistory by remember { mutableStateOf<List<PermissionRecord>>(emptyList()) }
     var overtimeHistory by remember { mutableStateOf<List<OvertimeRecord>>(emptyList()) }
     var overtimeToday by remember { mutableStateOf<com.google.firebase.firestore.DocumentSnapshot?>(null) }
     var pendingLoc by remember { mutableStateOf<PendingLocation?>(null) }
@@ -161,7 +161,7 @@ private fun AppRoot(activity: Activity) {
             today = Repo.today(emp.uid)
             Reminders.syncFromServer(ctx, today?.get("checkIn") != null, today?.get("checkOut") != null)
             history = Repo.history(emp.uid, emp)
-            absenceHistory = Repo.absenceHistory(emp.uid)
+            permissionHistory = Repo.permissionHistory(emp.uid)
             overtimeHistory = Repo.overtimeHistory(emp.uid)
             overtimeToday = Repo.activeOvertime(emp.uid)
         } catch (_: Exception) { }
@@ -453,7 +453,7 @@ private fun AppRoot(activity: Activity) {
                 onRefresh = { scope.launch { busy = true; refresh(); busy = false } }, onLogout = { signOut() })
             is Screen.Rejected -> RejectedScreen(s.rejection, busy,
                 onRefresh = { scope.launch { busy = true; refresh(); busy = false } }, onLogout = { signOut() })
-            is Screen.Home -> HomeScreen(s.emp, today, history, absenceHistory, overtimeHistory, overtimeToday,
+            is Screen.Home -> HomeScreen(s.emp, today, history, permissionHistory, overtimeHistory, overtimeToday,
                 onIn = { startAttendance(Mode.CHECK_IN, s.emp) }, onOut = { startAttendance(Mode.CHECK_OUT, s.emp) },
                 onStartOvertime = { reason -> scope.launch {
                     busy = true
@@ -675,7 +675,7 @@ private fun Centered(title: String, body: String, content: @Composable ColumnSco
 @Composable
 private fun HomeScreen(
     emp: Employee, today: com.google.firebase.firestore.DocumentSnapshot?, history: List<DayRecord>,
-    absences: List<AbsenceRecord>, overtimes: List<OvertimeRecord>, overtimeToday: com.google.firebase.firestore.DocumentSnapshot?,
+    permissions: List<PermissionRecord>, overtimes: List<OvertimeRecord>, overtimeToday: com.google.firebase.firestore.DocumentSnapshot?,
     onIn: () -> Unit, onOut: () -> Unit, onStartOvertime: (String) -> Unit, onFinishOvertime: () -> Unit,
     onRequest: (String, String, String, String, String?, ByteArray?) -> Unit, onLogout: () -> Unit
 ) {
@@ -775,8 +775,13 @@ private fun HomeScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { BrandHeader("PENGAJUAN KARYAWAN"); TextButton(onClick = onLogout) { Text("Keluar") } }
                     Text("Pengajuan izin dan cuti", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Button(onClick = { showAbsence = true }, modifier = Modifier.fillMaxWidth()) { Text("BUAT PENGAJUAN") }
-                    if (absences.isEmpty()) Text("Belum ada pengajuan.", color = Muted)
-                    absences.forEach { a -> Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) { Column(Modifier.fillMaxWidth().padding(13.dp)) { Text("${a.date}${if (a.endDate != a.date) " – ${a.endDate}" else ""}", color = Navy, fontWeight = FontWeight.Bold); Text(a.status.uppercase(), color = if (a.status == "approved") Teal else if (a.status == "rejected") androidx.compose.ui.graphics.Color(0xFFB42318) else Muted); Text(a.reason, color = Ink) } } }
+                    if (permissions.isEmpty()) Text("Belum ada riwayat pengajuan izin.", color = Muted)
+                    permissions.forEach { a -> Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) { Column(Modifier.fillMaxWidth().padding(13.dp)) {
+                        Text("${a.category} · ${a.date}${if (a.endDate != a.date) " – ${a.endDate}" else ""}", color = Navy, fontWeight = FontWeight.Bold)
+                        Text(if (a.status == "pending") "MENUNGGU PERSETUJUAN HR" else a.status.uppercase(), color = if (a.status == "approved") Teal else if (a.status == "rejected") androidx.compose.ui.graphics.Color(0xFFB42318) else androidx.compose.ui.graphics.Color(0xFFB7791F), fontWeight = FontWeight.SemiBold)
+                        if (!a.requestedTime.isNullOrBlank()) Text("Waktu diminta: ${a.requestedTime} WIB", color = Muted)
+                        Text(a.reason, color = Ink)
+                    } } }
                 }
                 else -> {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { BrandHeader("PROFIL KARYAWAN"); TextButton(onClick = onLogout) { Text("Keluar") } }

@@ -84,36 +84,20 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // Pengajuan tidak masuk: hanya karyawan aktif yang dapat membuat pengajuan miliknya.
+    // Pengajuan hanya dibuat melalui Cloud Function submitPermissionRequest agar
+    // pengecekan duplikasi dan pembuatan dokumen berjalan atomik.
     match /absences/{id} {
-      allow create: if request.auth != null
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == 'pending'
-        && request.resource.data.reason is string
-        && request.resource.data.reason.size() > 0
-        && request.resource.data.startDate is string
-        && request.resource.data.endDate is string
-        && request.resource.data.category in ['Tidak Masuk', 'Cuti']
-        && (!('certificate' in request.resource.data) || request.resource.data.certificate is string)
-        && get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.status == 'active';
+      allow create, update, delete: if false;
       allow read: if request.auth != null && resource.data.uid == request.auth.uid;
-      allow update, delete: if false;
     }
 
-    // Izin terlambat: foto disimpan di Supabase Storage; Firestore hanya menyimpan referensi.
-    // Persetujuan HRD dilakukan melalui Desktop menggunakan Admin SDK.
     match /late_permissions/{id} {
-      allow create: if request.auth != null
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == 'pending'
-        && request.resource.data.reason is string
-        && request.resource.data.reason.size() > 0
-        && request.resource.data.requestedTime is string
-        && request.resource.data.date is string
-        && get(/databases/$(database)/documents/employees/$(request.auth.uid)).data.status == 'active';
+      allow create, update, delete: if false;
       allow read: if request.auth != null && resource.data.uid == request.auth.uid;
-      allow update, delete: if false;
     }
+
+    // Pengunci pengajuan harian hanya dikelola Cloud Functions.
+    match /permission_request_locks/{id} { allow read, write: if false; }
 
     // Lembur: karyawan hanya dapat memulai dan menyelesaikan sesi miliknya.
     // Tidak memerlukan persetujuan; HRD memantau status melalui Desktop.

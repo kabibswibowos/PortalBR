@@ -81,6 +81,8 @@ data class DayRecord(val date: String, val inTime: String?, val outTime: String?
 
 data class AbsenceRecord(val date: String, val reason: String, val status: String, val endDate: String = "")
 
+data class PermissionRecord(val date: String, val endDate: String, val category: String, val reason: String, val status: String, val requestedTime: String?)
+
 
 data class OvertimeRecord(
     val id: String, val date: String, val startTime: String?, val endTime: String?,

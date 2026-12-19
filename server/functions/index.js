@@ -470,3 +470,86 @@ exports.runPhotoPurgeNow = onCall({ secrets: [SUPABASE_URL, SUPABASE_SERVICE_ROL
   const deleted = await cleanupOldPhotos();
   return { deleted };
 });
+
+
+// Pengajuan izin/cuti: satu permintaan aktif per karyawan per tanggal.
+// Semua pembuatan dilakukan di server agar beberapa ketukan/permintaan paralel
+// tidak menghasilkan dokumen persetujuan ganda.
+exports.submitPermissionRequest = onCall({ region: 'asia-southeast1', timeoutSeconds: 30, maxInstances: 30 }, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login kembali.');
+  const uid = request.auth.uid;
+  const d = request.data || {};
+  const type = String(d.type || '');
+  const date = String(d.date || '');
+  const reason = String(d.reason || '').trim();
+  if (!['late', 'absence'].includes(type)) fail('invalid-argument', 'Jenis pengajuan tidak valid.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) fail('invalid-argument', 'Tanggal pengajuan tidak valid.');
+  if (!reason || reason.length > 2000) fail('invalid-argument', 'Alasan wajib diisi (maksimal 2.000 karakter).');
+  const employeeRef = db.collection('employees').doc(uid);
+  const lockRef = db.collection('permission_request_locks').doc(`${uid}_${date.replace(/-/g, '')}`);
+  const employeeSnap = await employeeRef.get();
+  if (!employeeSnap.exists || employeeSnap.get('status') !== 'active')
+    fail('permission-denied', 'Hanya karyawan aktif yang dapat mengajukan izin.');
+  const employee = employeeSnap.data();
+
+  let payload;
+  if (type === 'late') {
+    const requestedTime = String(d.requestedTime || '');
+    if (timeMinutes(requestedTime) == null) fail('invalid-argument', 'Waktu yang diminta tidak valid.');
+    const photo = typeof d.photo === 'string' && d.photo.length <= 512 ? d.photo : null;
+    payload = { uid, name: employee.name || '', position: employee.position || '', date,
+      reason, requestedTime, allowedTime: null, status: 'pending', photo,
+      ts: FieldValue.serverTimestamp() };
+  } else {
+    const endDate = String(d.endDate || date);
+    const category = String(d.category || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate) || endDate < date)
+      fail('invalid-argument', 'Rentang tanggal pengajuan tidak valid.');
+    if (!['Tidak Masuk', 'Cuti'].includes(category)) fail('invalid-argument', 'Kategori pengajuan tidak valid.');
+    const certificate = typeof d.certificate === 'string' && d.certificate.length <= 512 ? d.certificate : null;
+    payload = { uid, name: employee.name || '', date, startDate: date, endDate,
+      reason, category, status: 'pending', ts: FieldValue.serverTimestamp() };
+    if (certificate) payload.certificate = certificate;
+  }
+
+  const collectionName = type === 'late' ? 'late_permissions' : 'absences';
+  const requestRef = db.collection(collectionName).doc();
+  await db.runTransaction(async tx => {
+    const lockSnap = await tx.get(lockRef);
+    if (lockSnap.exists && lockSnap.get('status') === 'pending') {
+      // Sinkronkan juga keputusan dari Desktop HR versi lama yang belum memperbarui lock.
+      const oldCollection = lockSnap.get('collection');
+      const oldRequestId = lockSnap.get('requestId');
+      if (typeof oldCollection === 'string' && typeof oldRequestId === 'string') {
+        const oldRequest = await tx.get(db.collection(oldCollection).doc(oldRequestId));
+        if (oldRequest.exists && oldRequest.get('status') === 'pending')
+          fail('already-exists', 'Pengajuan izin pada tanggal ini masih menunggu persetujuan HR. Anda tidak dapat mengirim pengajuan kedua.');
+      } else {
+        fail('already-exists', 'Pengajuan izin pada tanggal ini masih menunggu persetujuan HR. Anda tidak dapat mengirim pengajuan kedua.');
+      }
+    }
+
+    // Cegah duplikasi dari versi aplikasi lama yang masih memakai ID bertimestamp.
+    const [oldLate, oldAbsences] = await Promise.all([
+      tx.get(db.collection('late_permissions').where('uid', '==', uid)),
+      tx.get(db.collection('absences').where('uid', '==', uid))
+    ]);
+    const requestEndDate = type === 'absence' ? payload.endDate : date;
+    const pendingLate = oldLate.docs.some(x => x.get('status') === 'pending'
+      && String(x.get('date') || '') >= date && String(x.get('date') || '') <= requestEndDate);
+    const pendingAbsence = oldAbsences.docs.some(x => {
+      if (x.get('status') !== 'pending') return false;
+      const oldStart = x.get('startDate') || x.get('date') || '';
+      const oldEnd = x.get('endDate') || x.get('date') || oldStart;
+      return String(oldStart) <= requestEndDate && String(oldEnd) >= date;
+    });
+    if (pendingLate || pendingAbsence)
+      fail('already-exists', 'Masih ada pengajuan izin pada tanggal ini yang menunggu persetujuan HR.');
+
+    tx.create(requestRef, payload);
+    tx.set(lockRef, { uid, date, status: 'pending', requestType: type,
+      collection: collectionName, requestId: requestRef.id,
+      createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+  });
+  return { ok: true, requestId: requestRef.id, status: 'pending' };
+});

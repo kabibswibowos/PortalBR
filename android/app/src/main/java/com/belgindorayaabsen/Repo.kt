@@ -138,31 +138,26 @@ object Repo {
     suspend fun submitAbsence(uid: String, emp: Employee, startDate: String, endDate: String, reason: String, category: String, photoPath: String?) {
         require(reason.trim().isNotEmpty()) { "Alasan tidak masuk wajib diisi." }
         require(startDate <= endDate) { "Tanggal sampai tidak boleh sebelum tanggal mulai." }
-        val id = "${uid}_${startDate.replace("-", "")}_${System.currentTimeMillis()}"
+        val payload = hashMapOf<String, Any?>(
+            "type" to "absence", "date" to startDate, "endDate" to endDate,
+            "reason" to reason.trim(), "category" to category, "certificate" to photoPath
+        )
         withTimeout(30_000) {
-            val data = mutableMapOf<String, Any?>(
-                "uid" to uid, "name" to emp.name, "date" to startDate,
-                "startDate" to startDate, "endDate" to endDate,
-                "reason" to reason.trim(), "category" to category, "status" to "pending",
-                "ts" to FieldValue.serverTimestamp()
-            )
-            if (!photoPath.isNullOrBlank()) data["certificate"] = photoPath
-            db.collection("absences").document(id).set(data).await()
+            FirebaseFunctions.getInstance("asia-southeast1")
+                .getHttpsCallable("submitPermissionRequest").call(payload).await()
         }
     }
 
     suspend fun submitLatePermission(uid: String, emp: Employee, date: String, reason: String, requestedTime: String, photoPath: String? = null) {
         require(reason.trim().isNotEmpty()) { "Alasan izin terlambat wajib diisi." }
         LocalTime.parse(requestedTime)
-        val id = "${uid}_${date.replace("-", "")}_${System.currentTimeMillis()}"
+        val payload = hashMapOf<String, Any?>(
+            "type" to "late", "date" to date, "reason" to reason.trim(),
+            "requestedTime" to requestedTime, "photo" to photoPath
+        )
         withTimeout(30_000) {
-            db.collection("late_permissions").document(id).set(mapOf(
-                "uid" to uid, "name" to emp.name, "position" to emp.position,
-                "date" to date, "reason" to reason.trim(), "requestedTime" to requestedTime,
-                "allowedTime" to null, "status" to "pending",
-                "photo" to photoPath,
-                "ts" to FieldValue.serverTimestamp()
-            )).await()
+            FirebaseFunctions.getInstance("asia-southeast1")
+                .getHttpsCallable("submitPermissionRequest").call(payload).await()
         }
     }
 
@@ -224,6 +219,21 @@ object Repo {
         return db.collection("absences").whereEqualTo("uid", uid).get().await().documents
             .map { d -> AbsenceRecord(d.getString("startDate") ?: d.getString("date") ?: "", d.getString("reason") ?: "", d.getString("status") ?: "pending", d.getString("endDate") ?: d.getString("date") ?: "") }
             .sortedByDescending { it.date }.take(31)
+    }
+
+    suspend fun permissionHistory(uid: String): List<PermissionRecord> {
+        val absences = db.collection("absences").whereEqualTo("uid", uid).get().await().documents.map { d ->
+            PermissionRecord(d.getString("startDate") ?: d.getString("date") ?: "",
+                d.getString("endDate") ?: d.getString("date") ?: "",
+                d.getString("category") ?: "Tidak Masuk", d.getString("reason") ?: "",
+                d.getString("status") ?: "pending", null)
+        }
+        val late = db.collection("late_permissions").whereEqualTo("uid", uid).get().await().documents.map { d ->
+            PermissionRecord(d.getString("date") ?: "", d.getString("date") ?: "",
+                "Datang Terlambat", d.getString("reason") ?: "",
+                d.getString("status") ?: "pending", d.getString("requestedTime"))
+        }
+        return (absences + late).sortedByDescending { it.date }.take(50)
     }
 
     suspend fun history(uid: String, emp: Employee): List<DayRecord> {
