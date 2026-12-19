@@ -1,0 +1,65 @@
+name: Auto Extract Zip
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '*.zip'
+      - 'incoming/*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract zip to root safely
+        run: |
+          shopt -s nullglob
+          found=0
+
+          for f in *.zip incoming/*.zip; do
+            [ -e "$f" ] || continue
+            found=1
+
+            tmp_dir="$(mktemp -d)"
+            unzip -o "$f" -d "$tmp_dir"
+
+            # Jika di dalam zip hanya ada 1 subfolder (misalnya Z.ai/), angkat isinya ke root
+            entries=("$tmp_dir"/*)
+            if [ "${#entries[@]}" -eq 1 ] && [ -d "${entries[0]}" ]; then
+              src_dir="${entries[0]}"
+            else
+              src_dir="$tmp_dir"
+            fi
+
+            # Salin isi proyek ke root tanpa menimpa .github/workflows bawaan
+            mkdir -p .github/workflows
+            find "$src_dir" -mindepth 1 -maxdepth 1 ! -name '.github' -exec cp -rf {} . \;
+            if [ -d "$src_dir/.github/workflows" ]; then
+              cp -rf "$src_dir/.github/workflows/." .github/workflows/
+            fi
+
+            rm -rf "$tmp_dir"
+            rm -f "$f"
+          done
+
+          if [ "$found" -eq 0 ]; then
+            echo "Tidak ada file .zip ditemukan."
+          fi
+
+      - name: Commit and push to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: extract zip directly to main root"
+            git push
+          fi
