@@ -26,8 +26,17 @@ object Repo {
     } catch (e: Exception) { OfficeConfig() }
 
     suspend fun employee(uid: String): Employee? {
-        val d = db.collection("employees").document(uid).get(Source.SERVER).await()
-        return if (d.exists()) Employee.from(d) else null
+        val ref = db.collection("employees").document(uid)
+        return try {
+            // Prefer fresh server data. If the server cannot be reached, use the
+            // already-cached employee document instead of treating the session as invalid.
+            val serverDoc = ref.get(Source.SERVER).await()
+            if (serverDoc.exists()) Employee.from(serverDoc) else null
+        } catch (serverError: Exception) {
+            val cachedDoc = try { ref.get(Source.CACHE).await() } catch (_: Exception) { null }
+            if (cachedDoc != null && cachedDoc.exists()) Employee.from(cachedDoc)
+            else throw serverError
+        }
     }
 
     /** Rejection marker intentionally contains only status and retention timestamps. */

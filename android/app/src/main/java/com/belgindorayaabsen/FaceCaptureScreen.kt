@@ -241,9 +241,10 @@ fun FaceCaptureScreen(
       SnackbarHost(
           hostState = snackbarHostState,
           modifier = Modifier
-              .align(Alignment.BottomCenter)
+              .align(Alignment.Center)
               .fillMaxWidth()
-              .padding(horizontal = 16.dp, vertical = 82.dp)
+              .widthIn(max = 440.dp)
+              .padding(horizontal = 24.dp)
       )
     }
 }

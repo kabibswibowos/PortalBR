@@ -183,7 +183,11 @@ private fun AppRoot(activity: Activity) {
                 !e.active -> screen = Screen.Pending(e)
                 else -> { Reminders.saveSchedule(ctx, e.workStart, e.workEnd); loadHome(e); screen = Screen.Home(e) }
             }
-        } catch (e: Exception) { notice = "Gagal memuat data: ${e.message}"; screen = Screen.Login }
+        } catch (e: Exception) {
+            // A Firestore read failure is not an authentication failure. Keep the
+            // current screen/session; only a null Firebase user may route to Login.
+            notice = "Gagal memperbarui data dari server: ${e.message ?: "periksa koneksi internet lalu coba muat ulang."}"
+        }
     }
     LaunchedEffect(Unit) { refresh() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { refresh() } }
@@ -490,9 +494,10 @@ private fun AppRoot(activity: Activity) {
         SnackbarHost(
             hostState = floatingSnackbar,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .align(Alignment.Center)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .widthIn(max = 440.dp)
+                .padding(horizontal = 24.dp)
         )
     }
     notice?.let { AlertDialog(onDismissRequest = { notice = null }, confirmButton = { TextButton({ notice = null }) { Text("OK") } }, text = { Text(it) }) }
