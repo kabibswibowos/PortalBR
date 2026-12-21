@@ -47,6 +47,7 @@ service cloud.firestore {
         && request.resource.data.registrationConsent == true
         && request.resource.data.registrationConsentAt is timestamp
         && request.resource.data.ktpPhoto is string
+        && request.resource.data.ktpPhoto.matches('ktp/' + uid + '_[A-Za-z0-9-]+\\.jpg')
         && request.resource.data.workStart is string
         && request.resource.data.workEnd is string
         && request.resource.data.deviceId is string;
@@ -71,6 +72,7 @@ service cloud.firestore {
           && request.resource.data.faceEmbedding is list
           && request.resource.data.faceEmbedding.size() == 576
           && request.resource.data.masterPhoto is string
+          && request.resource.data.masterPhoto.matches('master/' + uid + '_[A-Za-z0-9-]+\\.jpg')
           && request.resource.data.faceConsentAt == request.time
           && request.resource.data.faceConsentVersion is string
           && request.resource.data.faceRegisteredAt == request.time

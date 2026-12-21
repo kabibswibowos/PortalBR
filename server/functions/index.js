@@ -160,6 +160,58 @@ exports.respondToInterview = onCall({ region: 'asia-southeast1' }, async request
   return { ok: true, response };
 });
 
+// Upload dokumen privat dilakukan server; kunci service-role tidak pernah berada di APK.
+exports.uploadEmployeeFile = onCall({
+  region: 'asia-southeast1', timeoutSeconds: 60, memory: '512MiB',
+  secrets: [SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY]
+}, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login kembali.');
+  const uid = request.auth.uid;
+  const d = request.data || {};
+  const path = typeof d.path === 'string' ? d.path : '';
+  const contentType = String(d.contentType || '');
+  const encoded = typeof d.fileBase64 === 'string' ? d.fileBase64 : '';
+  const allowedPath = new RegExp(`^(?:ktp|master)/${uid}_[A-Za-z0-9-]+\\.jpg$`).test(path)
+    || new RegExp(`^(?:absences|late_permissions)/\\d{4}-\\d{2}/${uid}_[A-Za-z0-9-]+\\.jpg$`).test(path);
+  if (!allowedPath || contentType !== 'image/jpeg' || !encoded || encoded.length > 2_900_000)
+    fail('invalid-argument', 'Path atau format dokumen tidak valid.');
+  const bytes = Buffer.from(encoded, 'base64');
+  if (!bytes.length || bytes.length > 2 * 1024 * 1024 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff)
+    fail('invalid-argument', 'File harus JPEG dan maksimal 2 MB.');
+  const employeeSnap = await db.collection('employees').doc(uid).get();
+  const prefix = path.split('/')[0];
+  if (prefix === 'ktp' && employeeSnap.exists) fail('failed-precondition', 'Dokumen KTP hanya dapat diunggah saat pendaftaran awal.');
+  if (prefix === 'master' && (!employeeSnap.exists || employeeSnap.get('status') !== 'invited'))
+    fail('permission-denied', 'Pendaftaran wajah belum dibuka HR.');
+  if (['absences', 'late_permissions'].includes(prefix) && (!employeeSnap.exists || employeeSnap.get('status') !== 'active'))
+    fail('permission-denied', 'Hanya karyawan aktif yang dapat mengunggah lampiran.');
+  const supabase = createClient(SUPABASE_URL.value(), SUPABASE_SERVICE_ROLE_KEY.value(), {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+  const { error } = await supabase.storage.from(BUCKET).upload(path, bytes, {
+    contentType: 'image/jpeg', upsert: false
+  });
+  if (error) { console.error('Private employee upload failed', error.message); fail('internal', 'Dokumen gagal disimpan.'); }
+  return { ok: true, path };
+});
+
+exports.getMyMasterPhotoUrl = onCall({
+  region: 'asia-southeast1', secrets: [SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY]
+}, async request => {
+  if (!request.auth) fail('unauthenticated', 'Silakan login kembali.');
+  const uid = request.auth.uid;
+  const snap = await db.collection('employees').doc(uid).get();
+  const path = snap.exists ? String(snap.get('masterPhoto') || '') : '';
+  if (!path.startsWith(`master/${uid}_`) || !path.endsWith('.jpg'))
+    fail('not-found', 'Foto profil belum tersedia.');
+  const supabase = createClient(SUPABASE_URL.value(), SUPABASE_SERVICE_ROLE_KEY.value(), {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, 3600);
+  if (error || !data?.signedUrl) fail('internal', 'Foto profil belum dapat ditampilkan.');
+  return { url: data.signedUrl, expiresIn: 3600 };
+});
+
 exports.cleanupUnreferencedPhoto = onCall({
   region: 'asia-southeast1',
   timeoutSeconds: 30,
@@ -168,15 +220,19 @@ exports.cleanupUnreferencedPhoto = onCall({
   if (!request.auth) fail('unauthenticated', 'Silakan login kembali.');
   const uid = request.auth.uid;
   const path = request.data?.path;
-  if (typeof path !== 'string' || path.length > 512
-      || !(path.startsWith(`ktp/${uid}_`) || path.startsWith(`master/${uid}_`))
-      || !path.endsWith('.jpg')) {
-    fail('invalid-argument', 'Referensi foto tidak valid.');
-  }
+  const ownPath = typeof path === 'string' && path.length <= 512 && path.endsWith('.jpg') && (
+    path.startsWith(`ktp/${uid}_`) || path.startsWith(`master/${uid}_`) ||
+    new RegExp(`^(?:absences|late_permissions)/\\d{4}-\\d{2}/${uid}_[A-Za-z0-9-]+\\.jpg$`).test(path)
+  );
+  if (!ownPath) fail('invalid-argument', 'Referensi foto tidak valid.');
   const employeeSnap = await db.collection('employees').doc(uid).get();
   const employee = employeeSnap.exists ? employeeSnap.data() : {};
-  if (employee.ktpPhoto === path || employee.masterPhoto === path) {
-    return { ok: true, deleted: false, referenced: true };
+  if (employee.ktpPhoto === path || employee.masterPhoto === path) return { ok: true, deleted: false, referenced: true };
+  const collectionName = path.startsWith('absences/') ? 'absences' : path.startsWith('late_permissions/') ? 'late_permissions' : null;
+  if (collectionName) {
+    const field = collectionName === 'absences' ? 'certificate' : 'photo';
+    const refs = await db.collection(collectionName).where('uid', '==', uid).where(field, '==', path).limit(1).get();
+    if (!refs.empty) return { ok: true, deleted: false, referenced: true };
   }
   const supabase = createClient(SUPABASE_URL.value(), SUPABASE_SERVICE_ROLE_KEY.value(), {
     auth: { persistSession: false, autoRefreshToken: false }
@@ -554,9 +610,14 @@ exports.resetEmployeeFace = onCall({ secrets: [SUPABASE_URL, SUPABASE_SERVICE_RO
   const ref = db.collection('employees').doc(uid);
   const snap = await ref.get();
   if (!snap.exists) throw new HttpsError('not-found', 'Data karyawan tidak ditemukan.');
-  await deleteStorageObjects([snap.get('masterPhoto'), `master/${uid}.jpg`]);
-  await ref.delete(); // Riwayat absensi Firestore sengaja tidak dihapus.
-  return { ok: true };
+  const masterPhoto = snap.get('masterPhoto');
+  await ref.update({
+    status: 'invited', faceEmbedding: FieldValue.delete(), masterPhoto: FieldValue.delete(),
+    faceConsentAt: FieldValue.delete(), faceConsentVersion: FieldValue.delete(),
+    faceRegisteredAt: FieldValue.delete(), spoofScoreAtRegister: FieldValue.delete()
+  });
+  if (masterPhoto) await deleteStorageObjects([masterPhoto]);
+  return { ok: true, profilePreserved: true };
 });
 
 exports.purgeOldPhotos = onSchedule({
@@ -631,7 +692,9 @@ exports.submitOvertimeRequest = onCall({ region: 'asia-southeast1', timeoutSecon
   const ref = db.collection('overtimes').doc(id);
   const initialStatus = hasManager ? 'pending' : 'hr_pending';
   await db.runTransaction(async tx => {
-    const old = await tx.get(ref);
+    const [old, latestAttendance] = await Promise.all([tx.get(ref), tx.get(db.collection('attendance').doc(`${uid}_${todayKey}`))]);
+    if (latestAttendance.exists && latestAttendance.get('checkOut'))
+      throw new HttpsError('failed-precondition', 'Anda sudah absen pulang. Pengajuan lembur tidak dapat dibuat.');
     if (old.exists && ['pending', 'approved', 'active', 'hr_pending', 'completed_pending_hr'].includes(old.get('status')))
       throw new HttpsError('already-exists', 'Pengajuan/sesi lembur hari ini sudah ada.');
     tx.set(ref, {
@@ -727,7 +790,8 @@ exports.submitPermissionRequest = onCall({ region: 'asia-southeast1', timeoutSec
   if (type === 'late') {
     const requestedTime = String(d.requestedTime || '');
     if (timeMinutes(requestedTime) == null) fail('invalid-argument', 'Waktu yang diminta tidak valid.');
-    const photo = typeof d.photo === 'string' && d.photo.length <= 512 ? d.photo : null;
+    const photo = d.photo == null ? null : String(d.photo);
+    if (photo && !new RegExp(`^late_permissions/\\d{4}-\\d{2}/${uid}_[A-Za-z0-9-]+\\.jpg$`).test(photo)) fail('invalid-argument', 'Path lampiran keterlambatan tidak valid.');
     payload = { uid, name: employee.name || '', position: employee.position || '', date,
       reason, requestedTime, allowedTime: null, status: 'pending', photo,
       ts: FieldValue.serverTimestamp() };
@@ -738,7 +802,8 @@ exports.submitPermissionRequest = onCall({ region: 'asia-southeast1', timeoutSec
       fail('invalid-argument', 'Rentang tanggal pengajuan tidak valid.');
     if (!['Tidak Masuk', 'Cuti', 'Izin Pulang Lebih Cepat'].includes(category)) fail('invalid-argument', 'Kategori pengajuan tidak valid.');
     if (category === 'Izin Pulang Lebih Cepat' && endDate !== date) fail('invalid-argument', 'Izin pulang lebih cepat hanya berlaku untuk satu tanggal.');
-    const certificate = typeof d.certificate === 'string' && d.certificate.length <= 512 ? d.certificate : null;
+    const certificate = d.certificate == null ? null : String(d.certificate);
+    if (certificate && !new RegExp(`^absences/\\d{4}-\\d{2}/${uid}_[A-Za-z0-9-]+\\.jpg$`).test(certificate)) fail('invalid-argument', 'Path lampiran izin tidak valid.');
     payload = { uid, name: employee.name || '', date, startDate: date, endDate,
       reason, category, status: 'pending', ts: FieldValue.serverTimestamp() };
     if (certificate) payload.certificate = certificate;

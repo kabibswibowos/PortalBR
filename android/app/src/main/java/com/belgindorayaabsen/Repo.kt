@@ -81,6 +81,20 @@ object Repo {
         }
     }
 
+    suspend fun myMasterPhotoUrl(): String? {
+        val result = withTimeout(20_000) {
+            FirebaseFunctions.getInstance("asia-southeast1").getHttpsCallable("getMyMasterPhotoUrl").call().await()
+        }
+        return (result.data as? Map<*, *>)?.get("url")?.toString()
+    }
+
+    suspend fun myMasterPhotoUrl(): String? {
+        val result = withTimeout(20_000) {
+            FirebaseFunctions.getInstance("asia-southeast1").getHttpsCallable("getMyMasterPhotoUrl").call().await()
+        }
+        return (result.data as? Map<*, *>)?.get("url")?.toString()
+    }
+
     suspend fun cleanupUnreferencedPhoto(path: String) {
         withTimeout(35_000) {
             FirebaseFunctions.getInstance("asia-southeast1")

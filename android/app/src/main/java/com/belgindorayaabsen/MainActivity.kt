@@ -490,25 +490,28 @@ private fun AppRoot(activity: Activity) {
                 } },
                 onRequest = { category, startDate, endDate, reason, requestedTime, photo -> scope.launch {
                     busy = true
+                    var uploadedAttachmentPath: String? = null
                     try {
                         if (category == "Datang Terlambat") {
                             val latePhoto = photo?.let {
                                 val path = "late_permissions/${LocalDate.now(Config.ZONE).toString().take(7)}/${s.emp.uid}_${System.currentTimeMillis()}.jpg"
-                                SupabaseStorage.uploadDocument(path, it, "image/jpeg"); path
+                                SupabaseStorage.uploadDocument(path, it, "image/jpeg"); uploadedAttachmentPath = path; path
                             }
                             Repo.submitLatePermission(s.emp.uid, s.emp, startDate, reason, requestedTime ?: "", latePhoto)
                             notice = "Pengajuan datang terlambat berhasil dikirim dan menunggu pemeriksaan HRD."
                         } else {
                             val photoPath = photo?.let {
                                 val path = "absences/${LocalDate.now(Config.ZONE).toString().take(7)}/${s.emp.uid}_${System.currentTimeMillis()}.jpg"
-                                SupabaseStorage.uploadDocument(path, it, "image/jpeg"); path
+                                SupabaseStorage.uploadDocument(path, it, "image/jpeg"); uploadedAttachmentPath = path; path
                             }
                             Repo.submitAbsence(s.emp.uid, s.emp, startDate, endDate, reason, category, photoPath)
                             notice = "Pengajuan $category berhasil dikirim dan menunggu pemeriksaan HRD."
                         }
                         loadHome(s.emp)
-                    } catch (e: Exception) { notice = "Pengajuan gagal dikirim: ${e.message}" }
-                    finally { busy = false }
+                    } catch (e: Exception) {
+                        uploadedAttachmentPath?.let { path -> runCatching { Repo.cleanupUnreferencedPhoto(path) } }
+                        notice = "Pengajuan gagal dikirim: ${e.message}"
+                    } finally { busy = false }
                 } }, onLogout = { signOut() })
         }
         if (busy) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -702,6 +705,10 @@ private fun HomeScreen(
 ) {
     val ctx = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
+    var privateMasterPhotoUrl by remember(emp.masterPhoto) { mutableStateOf<String?>(null) }
+    LaunchedEffect(emp.uid, emp.masterPhoto) {
+        privateMasterPhotoUrl = if (emp.masterPhoto.isNotBlank()) runCatching { Repo.myMasterPhotoUrl() }.getOrNull() else null
+    }
     var rIn by remember { mutableStateOf(Reminders.remindIn(ctx)) }
     var rOut by remember { mutableStateOf(Reminders.remindOut(ctx)) }
     var showAbsence by remember { mutableStateOf(false) }
@@ -1013,8 +1020,8 @@ private fun HomeScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { BrandHeader("PROFIL KARYAWAN"); TextButton(onClick = onLogout) { Text("Keluar") } }
                     Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
                         Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            if (emp.masterPhoto.isNotBlank()) {
-                                AsyncImage(model = "${Config.SUPABASE_URL}/storage/v1/object/public/${Config.BUCKET}/${emp.masterPhoto}", contentDescription = "Foto profil ${emp.name}", modifier = Modifier.size(112.dp).clip(androidx.compose.foundation.shape.CircleShape), contentScale = ContentScale.Crop)
+                            if (!privateMasterPhotoUrl.isNullOrBlank()) {
+                                AsyncImage(model = privateMasterPhotoUrl, contentDescription = "Foto profil ${emp.name}", modifier = Modifier.size(112.dp).clip(androidx.compose.foundation.shape.CircleShape), contentScale = ContentScale.Crop)
                             } else Surface(modifier = Modifier.size(112.dp), color = Teal, shape = androidx.compose.foundation.shape.CircleShape) { Box(contentAlignment = Alignment.Center) { Text(emp.name.take(1).uppercase(), color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.headlineLarge) } }
                             Text(emp.name, color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                             Text(emp.position, color = Muted)
