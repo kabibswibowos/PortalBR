@@ -1115,7 +1115,7 @@ private fun EmployeeMonthlyCalendar(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 weekdays.forEachIndexed { index, day ->
-                    Text(day, modifier = Modifier.weight(1f), color = if (index >= 5) androidx.compose.ui.graphics.Color(0xFFB42318) else Muted,
+                    Text(day, modifier = Modifier.weight(1f), color = if (index == 6) androidx.compose.ui.graphics.Color(0xFFB42318) else Muted,
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
@@ -1142,7 +1142,8 @@ private fun EmployeeMonthlyCalendar(
                             if (date != null) {
                                 Text(date.dayOfMonth.toString(), color = when {
                                     holiday != null -> androidx.compose.ui.graphics.Color(0xFFB42318)
-                                    column >= 5 -> androidx.compose.ui.graphics.Color(0xFFB42318)
+                                    column == 5 -> Navy
+                                    column == 6 -> androidx.compose.ui.graphics.Color(0xFFB42318)
                                     isOff -> Muted
                                     else -> Navy
                                 }, fontWeight = if (isSelected || isToday || holiday != null) FontWeight.Bold else FontWeight.Medium,
