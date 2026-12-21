@@ -30,6 +30,34 @@ function timeMinutes(value) {
   const [h, m] = value.split(':').map(Number);
   return h * 60 + m;
 }
+function weekdayOf(parts) {
+  return new Date(`${parts.year}-${parts.month}-${parts.day}T12:00:00+07:00`).getUTCDay();
+}
+function normalizeShiftLabel(value) {
+  const v = String(value || 'normal').trim().toLowerCase().replace(/[ _-]/g, '');
+  if (['shift1', '1', 'pagi'].includes(v)) return 'shift1';
+  if (['shift2', '2', 'siang', 'sore'].includes(v)) return 'shift2';
+  return 'normal';
+}
+async function resolveDailySchedule(uid, employee, parts) {
+  const date = `${parts.year}-${parts.month}-${parts.day}`;
+  const weekday = weekdayOf(parts);
+  const label = normalizeShiftLabel(employee.shiftLabel || employee.shift || employee.scheduleType);
+  const normalStart = employee.workStart || '08:00';
+  const normalEnd = employee.workEnd || '16:00';
+  const isoWeekday = weekday === 0 ? 7 : weekday;
+  const configuredDays = Array.isArray(employee.workDays || employee.workingDays) ? (employee.workDays || employee.workingDays).map(Number).filter(n => n >= 1 && n <= 7) : [];
+  const workDay = weekday !== 0 && (configuredDays.length === 0 || configuredDays.includes(isoWeekday));
+  if (!workDay) return { date, label, startTime: normalStart, endTime: normalEnd, workDay: false };
+  if (label === 'shift1' || label === 'shift2') {
+    const pair = weekday === 6
+      ? (label === 'shift1' ? ['06:00', '11:30'] : ['11:30', '16:00'])
+      : (label === 'shift1' ? ['06:00', '14:00'] : ['14:00', '22:00']);
+    return { date, label, startTime: pair[0], endTime: pair[1], workDay: true };
+  }
+  return { date, label: 'normal', startTime: normalStart,
+    endTime: weekday === 5 ? '16:30' : weekday === 6 ? '13:00' : normalEnd, workDay: true };
+}
 function normalizeTeamPart(value) {
   return String(value || '').normalize('NFKC').trim().toLocaleLowerCase('id-ID').split(/\s+/).filter(Boolean).join(' ');
 }
@@ -226,6 +254,8 @@ exports.submitAttendance = onCall({
   const date = `${parts.year}-${parts.month}-${parts.day}`;
   const dateKey = `${parts.year}${parts.month}${parts.day}`;
   const minute = Number(parts.hour) * 60 + Number(parts.minute);
+  let dailySchedule = await resolveDailySchedule(uid, employee, parts);
+  if (!dailySchedule.workDay && type === 'checkIn') fail('failed-precondition', 'Hari ini merupakan hari libur. Absensi masuk tidak tersedia.');
 
   if (typeof d.requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(d.requestId)) {
     fail('invalid-argument', 'Identitas permintaan absensi tidak valid.');
@@ -234,6 +264,16 @@ exports.submitAttendance = onCall({
   const attendanceId = `${uid}_${dateKey}`;
   const attendanceRef = db.collection('attendance').doc(attendanceId);
   const before = await attendanceRef.get();
+  if (type === 'checkOut' && before.exists) {
+    const savedSchedule = before.get('schedule');
+    if (savedSchedule && savedSchedule.startTime && savedSchedule.endTime) {
+      dailySchedule = {
+        date, label: normalizeShiftLabel(savedSchedule.label),
+        startTime: savedSchedule.startTime, endTime: savedSchedule.endTime,
+        workDay: savedSchedule.workDay !== false
+      };
+    }
+  }
   const priorEntry = before.get(type);
   if (priorEntry && priorEntry.requestId === d.requestId && priorEntry.ts) {
     return { ok: true, date, type, timestampMillis: priorEntry.ts.toMillis(), distanceM: priorEntry.distanceM || 0, replay: true };
@@ -245,7 +285,8 @@ exports.submitAttendance = onCall({
   let overtimeRef = null;
   let approvedOvertime = null;
   if (type === 'checkOut') {
-    const workEnd = timeMinutes(employee.workEnd || '16:00');
+    const dailyWorkEnd = dailySchedule.endTime;
+    const workEnd = timeMinutes(dailyWorkEnd);
     if (workEnd === null) fail('failed-precondition', 'Jadwal pulang karyawan belum valid. Hubungi HR.');
     if (minute < workEnd) {
       const early = await db.collection('absences').where('uid', '==', uid)
@@ -255,7 +296,7 @@ exports.submitAttendance = onCall({
         return String(row.category || '').toLowerCase() === 'izin pulang lebih cepat'
           || String(row.type || '').toLowerCase() === 'izin pulang lebih cepat';
       });
-      if (!allowed) fail('permission-denied', `Absen pulang sebelum pukul ${employee.workEnd || '16:00'} memerlukan persetujuan HRD untuk Izin Pulang Lebih Cepat.`);
+      if (!allowed) fail('permission-denied', `Absen pulang sebelum pukul ${dailyWorkEnd} memerlukan persetujuan HRD untuk Izin Pulang Lebih Cepat.`);
     }
     overtimeRef = db.collection('overtimes').doc(`${uid}_${dateKey}`);
     const overtimeSnap = await overtimeRef.get();
@@ -268,12 +309,16 @@ exports.submitAttendance = onCall({
   }
 
   if (type === 'checkIn') {
-    // Pertahankan kebijakan yang sudah ada di aplikasi: blok 08.06–08.30;
-    // setelah 08.30 wajib memiliki izin terlambat yang sudah disetujui HR.
-    if (minute >= 486 && minute <= 510) {
-      fail('failed-precondition', 'Absensi masuk dinonaktifkan pukul 08.06–08.30 WIB.');
+    // Jendela kebijakan lama digeser mengikuti jam masuk jadwal aktif.
+    const shiftStartMinute = timeMinutes(dailySchedule.startTime);
+    if (shiftStartMinute === null) fail('failed-precondition', 'Jadwal masuk karyawan belum valid. Hubungi HR.');
+    const blockedFrom = shiftStartMinute + 6;
+    const permissionFrom = shiftStartMinute + 31;
+    if (minute >= blockedFrom && minute < permissionFrom) {
+      const last = permissionFrom - 1;
+      fail('failed-precondition', `Absensi masuk dinonaktifkan ${dailySchedule.startTime}–${String(Math.floor(last / 60)).padStart(2,'0')}:${String(last % 60).padStart(2,'0')} WIB.`);
     }
-    if (minute >= 511) {
+    if (minute >= permissionFrom) {
       const permissions = await db.collection('late_permissions')
         .where('uid', '==', uid).where('date', '==', date).where('status', '==', 'approved').limit(10).get();
       const allowed = permissions.docs.map(doc => {
@@ -281,7 +326,7 @@ exports.submitAttendance = onCall({
         return timeMinutes(data.allowedTime || data.requestedTime);
       }).filter(v => v !== null);
       if (!allowed.some(v => minute >= v)) {
-        fail('permission-denied', 'Absensi setelah pukul 08.30 hanya dapat dilakukan sesuai waktu izin terlambat yang disetujui HRD.');
+        fail('permission-denied', `Absensi setelah batas keterlambatan jadwal (${dailySchedule.startTime}) memerlukan izin terlambat HRD yang disetujui.`);
       }
     }
   }
@@ -319,7 +364,8 @@ exports.submitAttendance = onCall({
     faceScore: d.faceScore, spoofScore: d.spoofScore,
     startSimilarity: d.startSimilarity,
     photo: photoPath, deviceId: d.deviceId,
-    validation: 'server-v1'
+    validation: 'server-v2',
+    scheduleStart: dailySchedule.startTime, scheduleEnd: dailySchedule.endTime, scheduleLabel: dailySchedule.label
   };
 
   try {
@@ -338,6 +384,7 @@ exports.submitAttendance = onCall({
         if (current.exists && current.get('checkIn')) throw new Error('ALREADY_CHECKED_IN');
         tx.set(attendanceRef, {
           uid, name: employee.name || '', date,
+          schedule: { label: dailySchedule.label, startTime: dailySchedule.startTime, endTime: dailySchedule.endTime, workDay: dailySchedule.workDay },
           checkIn: entry
         }, { merge: true });
       } else {
@@ -549,12 +596,26 @@ exports.submitOvertimeRequest = onCall({ region: 'asia-southeast1', timeoutSecon
   const empSnap = await db.collection('employees').doc(uid).get();
   if (!empSnap.exists || empSnap.get('status') !== 'active') fail('permission-denied', 'Akun karyawan belum aktif.');
   const emp = empSnap.data();
-  const workEnd = timeMinutes(emp.workEnd || '16:00');
-  if (workEnd === null || endMinute <= workEnd) fail('invalid-argument', 'Jam selesai lembur harus setelah jadwal pulang.');
   const parts = localParts();
+  let dailySchedule = await resolveDailySchedule(uid, emp, parts);
+  const todayKey = `${parts.year}${parts.month}${parts.day}`;
+  const todayAttendance = await db.collection('attendance').doc(`${uid}_${todayKey}`).get();
+  const savedSchedule = todayAttendance.exists ? todayAttendance.get('schedule') : null;
+  if (savedSchedule && savedSchedule.startTime && savedSchedule.endTime) {
+    dailySchedule = {
+      date: `${parts.year}-${parts.month}-${parts.day}`,
+      label: normalizeShiftLabel(savedSchedule.label),
+      startTime: savedSchedule.startTime, endTime: savedSchedule.endTime,
+      workDay: savedSchedule.workDay !== false
+    };
+  }
+  if (!dailySchedule.workDay) fail('failed-precondition', 'Hari ini merupakan hari libur. Pengajuan lembur tidak tersedia.');
+  const dailyWorkEnd = dailySchedule.endTime;
+  const workEnd = timeMinutes(dailyWorkEnd);
+  if (workEnd === null || endMinute <= workEnd) fail('invalid-argument', 'Jam selesai lembur harus setelah jadwal pulang.');
   const date = `${parts.year}-${parts.month}-${parts.day}`;
   const minute = Number(parts.hour) * 60 + Number(parts.minute);
-  if (minute < workEnd) fail('failed-precondition', `Pengajuan lembur baru tersedia setelah jadwal pulang pukul ${emp.workEnd}.`);
+  if (minute < workEnd) fail('failed-precondition', `Pengajuan lembur baru tersedia setelah jadwal pulang pukul ${dailyWorkEnd}.`);
   const division = emp.division || emp.divisionName || '';
   const groupKey = teamGroupKey(emp.position, emp.workArea || emp.jobSection, division);
   const groupSnap = await db.collection('team_groups').doc(groupKey).get();

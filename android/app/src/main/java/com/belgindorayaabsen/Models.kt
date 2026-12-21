@@ -39,6 +39,7 @@ data class Employee(
     val workStart: String,       // "08:00"
     val workEnd: String,         // "16:00"
     val workDays: List<Int> = emptyList(), // ISO weekday: Senin=1 ... Minggu=7
+    val shiftLabel: String = "normal", // normal | shift1 | shift2; ditetapkan Mandor/HR
     val deviceId: String,
     val employeeId: String,
     val masterPhoto: String,
@@ -66,6 +67,7 @@ data class Employee(
                 workStart = d.getString("workStart") ?: "08:00",
                 workEnd = d.getString("workEnd") ?: "16:00",
                 workDays = ((d.get("workDays") ?: d.get("workingDays")) as? List<*>)?.mapNotNull { (it as? Number)?.toInt()?.takeIf { n -> n in 1..7 } }?.distinct()?.sorted() ?: emptyList(),
+                shiftLabel = WorkSchedule.normalizeLabel(d.getString("shiftLabel") ?: d.getString("shift") ?: d.getString("scheduleType")),
                 deviceId = d.getString("deviceId") ?: "",
                 employeeId = d.getString("employeeId") ?: "",
                 masterPhoto = d.getString("masterPhoto") ?: "",

@@ -267,7 +267,15 @@ object Repo {
             val outTs = d.getTimestamp("checkOut.ts")
             DayRecord(
                 d.getString("date") ?: "", inTs?.let { fmt(it) }, outTs?.let { fmt(it) },
-                inTs?.let { lateMinutes(it, emp.workStart) } ?: 0
+                inTs?.let {
+                    val savedStart = d.getString("schedule.startTime")
+                        ?: d.getString("checkIn.scheduleStart")
+                        ?: runCatching {
+                            val day = LocalDate.parse(d.getString("date") ?: "")
+                            WorkSchedule.startTime(day, emp.workStart, d.getString("schedule.label") ?: emp.shiftLabel)
+                        }.getOrDefault(emp.workStart)
+                    lateMinutes(it, savedStart)
+                } ?: 0
             )
         }
     }
