@@ -33,7 +33,12 @@ import java.time.LocalDate
 internal data class Draft(
     val name: String = "", val phone: String = "", val address: String = "", val birth: String = "",
     val nik: String = "", val birthPlace: String = "", val gender: String = "", val religion: String = "",
-    val nikConfirmed: Boolean = false
+    val nikConfirmed: Boolean = false,
+    val educationLevel: String = "", val schoolName: String = "", val schoolCity: String = "", val graduationYear: String = "",
+    val work1Company: String = "", val work1Position: String = "", val work1Duration: String = "", val work1ExitYear: String = "", val work1Reason: String = "",
+    val work2Company: String = "", val work2Position: String = "", val work2Duration: String = "", val work2ExitYear: String = "", val work2Reason: String = "",
+    val work3Company: String = "", val work3Position: String = "", val work3Duration: String = "", val work3ExitYear: String = "", val work3Reason: String = "",
+    val registrationConsent: Boolean = false
 )
 
 /** Tanggal lahir yang masuk akal: ada, bukan masa depan, tahun >= 1900. Mengembalikan yyyy-MM-dd atau null. */
@@ -69,11 +74,26 @@ private fun F(
 }
 
 @Composable
+private fun WorkHistorySection(
+    title: String, company: String, position: String, duration: String, exitYear: String, reason: String,
+    update: (String, String, String, String, String) -> Unit
+) {
+    SectionCard(title) {
+        F("Nama PT", company, { update(it, position, duration, exitYear, reason) })
+        F("Posisi / jabatan", position, { update(company, it, duration, exitYear, reason) })
+        F("Lama bekerja", duration, { update(company, position, it, exitYear, reason) }, placeholder = "Contoh: 2 tahun 6 bulan")
+        F("Tahun keluar", exitYear, { update(company, position, duration, it.filter(Char::isDigit).take(4), reason) }, KeyboardType.Number, "Contoh: 2024")
+        OutlinedTextField(reason, { update(company, position, duration, exitYear, it) }, label = { Text("Alasan keluar") }, modifier = Modifier.fillMaxWidth(), minLines = 2, shape = RoundedCornerShape(12.dp))
+    }
+}
+
+@Composable
 internal fun RegisterForm(
     d: Draft, set: (Draft) -> Unit, ktp: Bitmap?, ktpBusy: Boolean, ktpWarnings: List<String>, ktpRaw: String,
     onKtpPicked: (Bitmap) -> Unit, onSubmit: () -> Unit, onLogout: () -> Unit
 ) {
     val ctx = LocalContext.current
+    var page by remember { mutableIntStateOf(1) }
     var camUri by remember { mutableStateOf<Uri?>(null) }
     var readError by remember { mutableStateOf<String?>(null) }
     var showRaw by remember { mutableStateOf(false) }
@@ -116,14 +136,21 @@ internal fun RegisterForm(
         if (d.phone.isBlank()) add("nomor telepon / WhatsApp")
     }
     val ok = missing.isEmpty() && !ktpBusy
+    val educationOk = d.educationLevel.isNotBlank() && d.schoolName.isNotBlank() && d.schoolCity.isNotBlank() && d.graduationYear.length == 4
+    val page2Ok = educationOk && d.registrationConsent
 
     PageShell {
         BrandHeader()
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("Pendaftaran karyawan", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Foto KTP Anda, lalu data diri terisi otomatis.", color = Muted)
+            Text(if (page == 1) "Halaman 1/2 · Data diri sesuai KTP" else "Halaman 2/2 · CV dan persetujuan", color = Muted)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.weight(1f).height(5.dp).background(Teal, RoundedCornerShape(8.dp)))
+                Box(Modifier.weight(1f).height(5.dp).background(if (page == 2) Teal else Line, RoundedCornerShape(8.dp)))
+            }
         }
 
+        if (page == 1) {
         SectionCard("LANGKAH 1 · FOTO KTP") {
             Text("Akun Google: ${Repo.user?.email ?: ""}", color = Muted, style = MaterialTheme.typography.bodySmall)
             if (ktp != null) {
@@ -206,10 +233,33 @@ internal fun RegisterForm(
                 }
             }
             if (missing.isNotEmpty()) Text("Lengkapi: ${missing.joinToString(", ")}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            Text("Tahap ini hanya mengirim data identitas dan KTP untuk pemeriksaan HR. Persetujuan dan pendaftaran wajah baru diminta jika HR mengundang Anda.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            Button(onSubmit, enabled = ok, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = RoundedCornerShape(12.dp)) {
-                Text("Kirim pendaftaran", fontWeight = FontWeight.Bold)
+            Button(onClick = { if (ok) page = 2 }, enabled = ok, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = RoundedCornerShape(12.dp)) {
+                Text("Lanjut · Halaman 2/2", fontWeight = FontWeight.Bold)
             }
+            OutlinedButton(onLogout, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) { Text("Keluar") }
+        }
+        } else {
+            SectionCard("RIWAYAT PENDIDIKAN TERAKHIR") {
+                F("Pendidikan terakhir (SMA/SMK/D3/S1, dll.)", d.educationLevel, { set(d.copy(educationLevel = it.uppercase())) })
+                F("Nama sekolah / perguruan tinggi", d.schoolName, { set(d.copy(schoolName = it.uppercase())) })
+                F("Kota sekolah", d.schoolCity, { set(d.copy(schoolCity = it.uppercase())) })
+                F("Tahun lulus", d.graduationYear, { set(d.copy(graduationYear = it.filter(Char::isDigit).take(4))) }, KeyboardType.Number, "Contoh: 2022")
+            }
+            Text("RIWAYAT PENGALAMAN KERJA", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            Text("Isi pengalaman kerja yang pernah dimiliki. Jika belum pernah bekerja, bagian ini boleh dikosongkan.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            WorkHistorySection("PENGALAMAN KERJA 1", d.work1Company, d.work1Position, d.work1Duration, d.work1ExitYear, d.work1Reason) { a,b,c,e,f -> set(d.copy(work1Company=a,work1Position=b,work1Duration=c,work1ExitYear=e,work1Reason=f)) }
+            WorkHistorySection("PENGALAMAN KERJA 2", d.work2Company, d.work2Position, d.work2Duration, d.work2ExitYear, d.work2Reason) { a,b,c,e,f -> set(d.copy(work2Company=a,work2Position=b,work2Duration=c,work2ExitYear=e,work2Reason=f)) }
+            WorkHistorySection("PENGALAMAN KERJA 3", d.work3Company, d.work3Position, d.work3Duration, d.work3ExitYear, d.work3Reason) { a,b,c,e,f -> set(d.copy(work3Company=a,work3Position=b,work3Duration=c,work3ExitYear=e,work3Reason=f)) }
+            SectionCard("PERNYATAAN DAN PERSETUJUAN") {
+                Row(verticalAlignment = Alignment.Top) {
+                    Checkbox(d.registrationConsent, { set(d.copy(registrationConsent = it)) }, colors = CheckboxDefaults.colors(checkedColor = Teal))
+                    Text("Saya menyatakan seluruh informasi yang saya berikan benar dan dapat dipertanggungjawabkan, serta bersedia data lamaran diperiksa oleh PT Belgindo Raya.", color = Ink, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
+                }
+                if (!educationOk) Text("Lengkapi seluruh data pendidikan terakhir.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                if (!d.registrationConsent) Text("Persetujuan wajib dicentang sebelum lamaran dikirim.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            Button(onSubmit, enabled = page2Ok && !ktpBusy, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = RoundedCornerShape(12.dp)) { Text("Kirim pendaftaran", fontWeight = FontWeight.Bold) }
+            OutlinedButton(onClick = { page = 1 }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) { Text("Kembali · Halaman 1/2") }
             OutlinedButton(onLogout, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) { Text("Keluar") }
         }
     }

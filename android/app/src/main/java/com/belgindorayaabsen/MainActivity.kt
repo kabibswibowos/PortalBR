@@ -255,6 +255,14 @@ private fun AppRoot(activity: Activity) {
                 "address" to draft.address.trim(), "birthDate" to (validBirth(draft.birth) ?: draft.birth.trim()),
                 "nik" to draft.nik.trim(), "birthPlace" to draft.birthPlace.trim(), "gender" to draft.gender,
                 "religion" to draft.religion.trim(), "nikConfirmedMismatch" to draft.nikConfirmed,
+                "education" to mapOf("level" to draft.educationLevel.trim(), "schoolName" to draft.schoolName.trim(), "schoolCity" to draft.schoolCity.trim(), "graduationYear" to draft.graduationYear.trim()),
+                "workHistory" to listOf(
+                    mapOf("company" to draft.work1Company.trim(), "position" to draft.work1Position.trim(), "duration" to draft.work1Duration.trim(), "exitYear" to draft.work1ExitYear.trim(), "reason" to draft.work1Reason.trim()),
+                    mapOf("company" to draft.work2Company.trim(), "position" to draft.work2Position.trim(), "duration" to draft.work2Duration.trim(), "exitYear" to draft.work2ExitYear.trim(), "reason" to draft.work2Reason.trim()),
+                    mapOf("company" to draft.work3Company.trim(), "position" to draft.work3Position.trim(), "duration" to draft.work3Duration.trim(), "exitYear" to draft.work3ExitYear.trim(), "reason" to draft.work3Reason.trim())
+                ).filter { row -> row.values.any { it.toString().isNotBlank() } },
+                "registrationConsent" to draft.registrationConsent,
+                "registrationConsentAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
                 "ktpPhoto" to ktpPath, "position" to "", "status" to "pending",
                 "workStart" to "08:00", "workEnd" to "16:00", "deviceId" to androidId()
             ))
@@ -760,6 +768,39 @@ private fun HomeScreen(
         val end = LocalTime.parse(otEndTime ?: LocalTime.parse(emp.workEnd).plusHours(4).format(DateTimeFormatter.ofPattern("HH:mm")))
         currentTime.isBefore(end.minusMinutes(5))
     }.getOrDefault(true)
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    BrandHeader("MENU KARYAWAN")
+                    Text(emp.name, color = Navy, fontWeight = FontWeight.Bold)
+                    Text(emp.position, color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+                HorizontalDivider(color = Line)
+                val menuItems = buildList {
+                    add(Triple(0, "⌂", "Beranda")); add(Triple(1, "▤", "Riwayat Absensi")); add(Triple(3, "▣", "Pengajuan Izin"))
+                    add(Triple(5, "▦", "Kalender & Jadwal")); if (emp.isCoordinator) add(Triple(7, "✓", "Persetujuan Lembur Tim"))
+                    add(Triple(4, "●", "Profil Saya")); add(Triple(6, "⚙", "Pengaturan"))
+                }
+                menuItems.forEach { (tab, symbol, label) ->
+                    NavigationDrawerItem(
+                        icon = { Text(symbol, style = MaterialTheme.typography.titleLarge, color = Teal) },
+                        label = { Text(label, fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Medium) },
+                        selected = selectedTab == tab,
+                        onClick = { selectedTab = tab; drawerScope.launch { drawerState.close() } },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                NavigationDrawerItem(icon = { Text("⇥", color = androidx.compose.ui.graphics.Color(0xFFB42318)) }, label = { Text("Keluar") }, selected = false,
+                    onClick = { drawerScope.launch { drawerState.close() }; onLogout() }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding))
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    ) {
     Scaffold(
         containerColor = Warm,
         bottomBar = {
@@ -790,6 +831,10 @@ private fun HomeScreen(
         Column(Modifier.fillMaxSize().background(Warm).verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = inset.calculateBottomPadding() + 18.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = { drawerScope.launch { drawerState.open() } }, contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp)) { Text("☰  MENU", color = Navy, fontWeight = FontWeight.Bold) }
+                Text("Belgindo Attend", color = Navy, fontWeight = FontWeight.Bold)
+            }
             when (selectedTab) {
                 0 -> {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -888,13 +933,6 @@ private fun HomeScreen(
                             }
                         }
                     }
-                    Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
-                        Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("PENGINGAT HARIAN", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(rIn, { rIn = it; Reminders.setRemindIn(ctx, it) }); Text("Ingatkan pukul ${emp.workStart} jika belum absen masuk", color = Ink, style = MaterialTheme.typography.bodySmall) }
-                            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(rOut, { rOut = it; Reminders.setRemindOut(ctx, it) }); Text("Ingatkan pukul ${emp.workEnd} jika belum absen pulang", color = Ink, style = MaterialTheme.typography.bodySmall) }
-                        }
-                    }
                     OutlinedButton(onClick = { selectedTab = 5 }, modifier = Modifier.fillMaxWidth()) { Text("KALENDER INDONESIA & JADWAL KERJA") }
                 }
                 1 -> {
@@ -928,6 +966,41 @@ private fun HomeScreen(
                     EmployeeCalendarSchedule(emp, calendarYear, holidayRows, calendarLoading, calendarError,
                         onPreviousYear = { calendarYear-- }, onNextYear = { calendarYear++ })
                 }
+                6 -> {
+                    BrandHeader("PENGATURAN APLIKASI")
+                    Text("Pengaturan", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+                        Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("PENGINGAT ABSENSI", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            Text("Atur pengingat pribadi untuk membantu Anda tidak lupa melakukan absensi.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(rIn, { rIn = it; Reminders.setRemindIn(ctx, it) }); Text("Ingatkan pukul ${emp.workStart} jika belum absen masuk", color = Ink, style = MaterialTheme.typography.bodySmall) }
+                            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(rOut, { rOut = it; Reminders.setRemindOut(ctx, it) }); Text("Ingatkan pukul ${emp.workEnd} jika belum absen pulang", color = Ink, style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
+                }
+                7 -> {
+                    BrandHeader("TUGAS MANDOR")
+                    Text("Persetujuan lembur tim", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Hanya pengajuan anggota tim yang menjadi tanggung jawab Anda.", color = Muted)
+                    if (mandorLoading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
+                    mandorMessage?.let { Text(it, color = Muted) }
+                    if (!mandorLoading && mandorRows.isEmpty()) Text("Tidak ada pengajuan lembur yang menunggu persetujuan.", color = Muted)
+                    mandorRows.forEach { row ->
+                        val requestId = row["_id"]?.toString().orEmpty()
+                        Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(row["name"]?.toString().orEmpty().ifBlank { "Karyawan" }, color = Navy, fontWeight = FontWeight.Bold)
+                                Text("${row["position"] ?: "—"} · ${row["workArea"] ?: "—"}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text("${row["date"] ?: "—"} · Selesai ${row["endTime"] ?: "—"} WIB", color = Ink)
+                                Text("Pekerjaan: ${row["reason"] ?: "—"}", color = Ink)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { decideMandorOvertime(requestId, "rejected") }, enabled = requestId.isNotBlank() && mandorActionId == null, modifier = Modifier.weight(1f)) { Text("Tolak") }
+                                    Button(onClick = { decideMandorOvertime(requestId, "approved") }, enabled = requestId.isNotBlank() && mandorActionId == null, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Teal)) { Text("Setujui") }
+                                }
+                            }
+                        }
+                    }
+                }
                 else -> {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { BrandHeader("PROFIL KARYAWAN"); TextButton(onClick = onLogout) { Text("Keluar") } }
                     Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
@@ -953,6 +1026,7 @@ private fun HomeScreen(
             }
             Text("Belgindo Attend · Data kehadiran tersinkron", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
+    }
     }
     if (showOvertime) AlertDialog(onDismissRequest = { showOvertime = false }, title = { Text("Pengajuan Lembur") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

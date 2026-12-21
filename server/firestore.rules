@@ -20,7 +20,8 @@ service cloud.firestore {
       allow create: if request.auth != null && request.auth.uid == uid
         && request.resource.data.keys().hasOnly([
           'name', 'email', 'phone', 'address', 'birthDate', 'nik', 'birthPlace', 'gender',
-          'religion', 'nikConfirmedMismatch', 'ktpPhoto', 'position', 'status',
+          'religion', 'nikConfirmedMismatch', 'education', 'workHistory',
+          'registrationConsent', 'registrationConsentAt', 'ktpPhoto', 'position', 'status',
           'workStart', 'workEnd', 'deviceId'
         ])
         && request.resource.data.status == 'pending'
@@ -36,6 +37,15 @@ service cloud.firestore {
         && request.resource.data.gender is string
         && request.resource.data.religion is string
         && request.resource.data.nikConfirmedMismatch is bool
+        && request.resource.data.education is map
+        && request.resource.data.education.level is string
+        && request.resource.data.education.schoolName is string
+        && request.resource.data.education.schoolCity is string
+        && request.resource.data.education.graduationYear.matches('[0-9]{4}')
+        && request.resource.data.workHistory is list
+        && request.resource.data.workHistory.size() <= 3
+        && request.resource.data.registrationConsent == true
+        && request.resource.data.registrationConsentAt is timestamp
         && request.resource.data.ktpPhoto is string
         && request.resource.data.workStart is string
         && request.resource.data.workEnd is string
