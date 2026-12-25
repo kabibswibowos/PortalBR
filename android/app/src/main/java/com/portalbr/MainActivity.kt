@@ -570,28 +570,28 @@ private fun AppRoot(activity: Activity) {
                     catch (e: Exception) { notice = "Gagal mengajukan lembur: ${e.message}" }
                     finally { busy = false }
                 } },
-                onRequest = { category, leaveType, startDate, endDate, reason, requestedTime, photo -> scope.launch {
+                onRequest = { category, leaveType, startDate, endDate, reason, requestedTime, photos -> scope.launch {
                     busy = true
-                    var uploadedAttachmentFileId: String? = null
+                    val uploadedIds = mutableListOf<String>()
                     try {
+                        val folder = if (category == "Datang Terlambat") "late_permissions" else "absences"
+                        val month = LocalDate.now(Config.ZONE).toString().take(7)
+                        val ids = photos.mapIndexed { i, bytes ->
+                            val path = "$folder/$month/${s.emp.uid}_${System.currentTimeMillis()}_$i.jpg"
+                            val fileId = PhotoStorage.uploadDocument(path, bytes, "image/jpeg")
+                            uploadedIds += fileId
+                            fileId
+                        }
                         if (category == "Datang Terlambat") {
-                            val latePhoto = photo?.let {
-                                val path = "late_permissions/${LocalDate.now(Config.ZONE).toString().take(7)}/${s.emp.uid}_${System.currentTimeMillis()}.jpg"
-                                val fileId = PhotoStorage.uploadDocument(path, it, "image/jpeg"); uploadedAttachmentFileId = fileId; fileId
-                            }
-                            Repo.submitLatePermission(s.emp.uid, s.emp, startDate, reason, requestedTime ?: "", latePhoto)
+                            Repo.submitLatePermission(s.emp.uid, s.emp, startDate, reason, requestedTime ?: "", ids.firstOrNull(), ids)
                             notice = "Pengajuan datang terlambat berhasil dikirim dan menunggu pemeriksaan HRD."
                         } else {
-                            val photoPath = photo?.let {
-                                val path = "absences/${LocalDate.now(Config.ZONE).toString().take(7)}/${s.emp.uid}_${System.currentTimeMillis()}.jpg"
-                                val fileId = PhotoStorage.uploadDocument(path, it, "image/jpeg"); uploadedAttachmentFileId = fileId; fileId
-                            }
-                            Repo.submitAbsence(s.emp.uid, s.emp, startDate, endDate, reason, category, photoPath, requestedTime, leaveType)
+                            Repo.submitAbsence(s.emp.uid, s.emp, startDate, endDate, reason, category, ids.firstOrNull(), requestedTime, leaveType, ids)
                             notice = if (category == "Cuti") "Pengajuan $leaveType berhasil dikirim dan menunggu pemeriksaan HRD." else "Pengajuan $category berhasil dikirim dan menunggu pemeriksaan HRD."
                         }
                         loadHome(s.emp)
                     } catch (e: Exception) {
-                        uploadedAttachmentFileId?.let { fileId -> runCatching { Repo.cleanupUnreferencedPhoto(fileId) } }
+                        uploadedIds.forEach { fileId -> runCatching { Repo.cleanupUnreferencedPhoto(fileId) } }
                         notice = "Pengajuan gagal dikirim: ${e.message}"
                     } finally { busy = false }
                 } },
@@ -905,7 +905,7 @@ private fun HomeScreen(
     emp: Employee, officeConfig: OfficeConfig, today: DocumentSnapshot?, history: List<DayRecord>,
     permissions: List<PermissionRecord>, overtimes: List<OvertimeRecord>, overtimeToday: DocumentSnapshot?,
     onIn: () -> Unit, onOut: () -> Unit, onStartOvertime: (String, String) -> Unit,
-    onRequest: (String, String, String, String, String, String?, ByteArray?) -> Unit,
+    onRequest: (String, String, String, String, String, String?, List<ByteArray>) -> Unit,
     onCorrection: suspend (String, String, String, String) -> Unit,
     onLogout: () -> Unit, onRefresh: () -> Unit
 ) {
@@ -1386,6 +1386,15 @@ private fun HomeScreen(
                         }
                     }
                     OutlinedButton(onClick = { showAbsence = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Teal), border = androidx.compose.foundation.BorderStroke(1.dp, Teal)) { Text("PENGAJUAN IZIN", fontWeight = FontWeight.Bold) }
+                    OutlinedButton(onClick = {
+                        showTeamAvailability = true
+                        gpsScope.launch {
+                            teamAvailBusy = true; teamAvailError = null
+                            try { teamAvailabilityRows = Repo.teamAvailability(teamAvailStart, teamAvailEnd) }
+                            catch (e: Exception) { teamAvailError = e.message ?: "Gagal memuat ketersediaan tim"; teamAvailabilityRows = emptyList() }
+                            finally { teamAvailBusy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Ketersediaan Tim", fontWeight = FontWeight.SemiBold) }
                     if (inTs != null && outTs == null) {
                         Text("Anda belum absen pulang", color = androidx.compose.ui.graphics.Color(0xFF9A6700), fontWeight = FontWeight.Bold,
                             modifier = Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Color(0xFFFFF7E8), androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).padding(12.dp))
@@ -1521,11 +1530,31 @@ private fun HomeScreen(
                     }
                     Text("Riwayat pengajuan izin", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (permissions.isEmpty()) Text("Belum ada riwayat pengajuan izin.", color = Muted)
-                    permissions.filter { it.date.startsWith("$attendanceYear-") || it.endDate.startsWith("$attendanceYear-") }.forEach { a -> Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) { Column(Modifier.fillMaxWidth().padding(13.dp)) {
-                        Text("${a.category} · ${a.date}${if (a.endDate != a.date) " – ${a.endDate}" else ""}", color = Navy, fontWeight = FontWeight.Bold)
-                        Text(if (a.status == "pending") "MENUNGGU PERSETUJUAN HR" else a.status.uppercase(), color = if (a.status == "approved") Teal else if (a.status == "rejected") androidx.compose.ui.graphics.Color(0xFFB42318) else androidx.compose.ui.graphics.Color(0xFFB7791F), fontWeight = FontWeight.SemiBold)
+                    permissions.filter { it.date.startsWith("$attendanceYear-") || it.endDate.startsWith("$attendanceYear-") }.forEach { a -> Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) { Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("${a.category}${if (a.leaveType.isNotBlank()) " · ${a.leaveType}" else ""} · ${a.date}${if (a.endDate != a.date) " – ${a.endDate}" else ""}", color = Navy, fontWeight = FontWeight.Bold)
+                        Text(when (a.status) {
+                            "pending" -> "MENUNGGU PERSETUJUAN HR"
+                            "cancelled" -> "DIBATALKAN"
+                            else -> a.status.uppercase()
+                        }, color = when (a.status) {
+                            "approved" -> Teal
+                            "rejected", "cancelled" -> androidx.compose.ui.graphics.Color(0xFFB42318)
+                            else -> androidx.compose.ui.graphics.Color(0xFFB7791F)
+                        }, fontWeight = FontWeight.SemiBold)
                         if (!a.requestedTime.isNullOrBlank()) Text("Waktu diminta: ${a.requestedTime} WIB", color = Muted)
                         Text(a.reason, color = Ink)
+                        if (a.status == "pending" && a.id.isNotBlank()) {
+                            TextButton(onClick = {
+                                gpsScope.launch {
+                                    try {
+                                        Repo.cancelPermission(a.id)
+                                        onRefresh()
+                                    } catch (e: Exception) {
+                                        /* snackbar via notice if available */
+                                    }
+                                }
+                            }) { Text("Batalkan pengajuan", color = androidx.compose.ui.graphics.Color(0xFFB42318)) }
+                        }
                     } } }
                 }
                 3 -> {
@@ -1751,13 +1780,15 @@ private fun HomeScreen(
                             }
                             Column(
                                 modifier = Modifier.weight(1f).heightIn(min = 144.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                verticalArrangement = Arrangement.Center
                             ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Text(emp.name.ifBlank { "Nama karyawan" }, color = Navy, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2)
                                 IdCardField("Jabatan", emp.position)
                                 IdCardField("Posisi", emp.workArea)
                                 IdCardField("ID", emp.employeeId.ifBlank { "Belum diterbitkan" })
-                                Spacer(Modifier.weight(1f))
+                                }
+                                Spacer(Modifier.height(8.dp))
                                 if (emp.employeeId.isNotBlank()) {
                                     val qr = remember(emp.employeeId) { makeQrBitmap(emp.employeeId) }
                                     qr?.let {
@@ -1775,11 +1806,41 @@ private fun HomeScreen(
                             HorizontalDivider()
                             Text("DATA PRIBADI", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             ProfileField("Email", emp.email)
-                            ProfileField("Telepon / WhatsApp", emp.phone)
+                            ProfileFieldEditable(
+                                label = "Telepon / WhatsApp",
+                                value = emp.phone,
+                                onEdit = { showEditPhone = true }
+                            )
+                            ProfileFieldEditable(
+                                label = "Alamat",
+                                value = emp.address,
+                                onEdit = { showEditAddress = true }
+                            )
                             ProfileField("NIK", if (emp.nik.length >= 8) "${emp.nik.take(4)}••••••••${emp.nik.takeLast(4)}" else emp.nik)
                             ProfileField("Tempat, tanggal lahir", listOf(emp.birthPlace, emp.birthDate).filter { it.isNotBlank() }.joinToString(", "))
                             ProfileField("Umur", ageFromBirth(emp.birthDate)?.let { "$it tahun" } ?: "—")
                             ProfileField("Jenis kelamin", emp.gender)
+                            Spacer(Modifier.height(8.dp))
+                            Text("KONTAK DARURAT", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text("Maksimal 3 kontak. Perubahan langsung tersimpan.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            emp.emergencyContacts.forEachIndexed { i, c ->
+                                Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+                                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(c.name.ifBlank { "—" }, color = Navy, fontWeight = FontWeight.Bold)
+                                            Text("${c.relation} · ${c.phone}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        TextButton(onClick = { editEmergencyIndex = i; emergencyDraft = c; showEditEmergency = true }) { Text("Ubah") }
+                                    }
+                                }
+                            }
+                            if (emp.emergencyContacts.size < 3) {
+                                OutlinedButton(onClick = {
+                                    editEmergencyIndex = emp.emergencyContacts.size
+                                    emergencyDraft = EmergencyContact()
+                                    showEditEmergency = true
+                                }, modifier = Modifier.fillMaxWidth()) { Text("+ Tambah kontak darurat") }
+                            }
                             ProfileField("Alamat", emp.address)
                             HorizontalDivider()
                             Text("INFORMASI KEPEGAWAIAN", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -1827,7 +1888,7 @@ private fun HomeScreen(
                         AlertDialog(onDismissRequest = { showAttendanceCorrection = false },
                             title = { Text("Pengajuan Koreksi Absensi", color = Navy, fontWeight = FontWeight.Bold) },
                             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(value = correctionDate, onValueChange = { correctionDate = it }, label = { Text("Tanggal (YYYY-MM-DD)") }, singleLine = true)
+                                AppDateField(value = correctionDate, onValueChange = { correctionDate = it }, label = "Tanggal koreksi")
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FilterChip(selected = correctionType == "masuk", onClick = { correctionType = "masuk" }, label = { Text("Absen masuk") })
                                     FilterChip(selected = correctionType == "pulang", onClick = { correctionType = "pulang" }, label = { Text("Absen pulang") })
@@ -1856,7 +1917,173 @@ private fun HomeScreen(
                     } else {
                         correctionMessage?.let { Text(it, color = Teal) }
                     }
-    ProfileLightboxDialogs(
+
+
+    if (showTeamAvailability) {
+        AlertDialog(
+            onDismissRequest = { showTeamAvailability = false },
+            modifier = Modifier.fillMaxWidth(0.96f),
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+            title = { Text("Ketersediaan Tim", color = Navy, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AppDateField(value = teamAvailStart, onValueChange = { teamAvailStart = it }, label = "Dari tanggal")
+                    AppDateField(value = teamAvailEnd, onValueChange = { teamAvailEnd = it }, label = "Sampai tanggal", minDate = runCatching { LocalDate.parse(teamAvailStart) }.getOrNull())
+                    Button(onClick = {
+                        gpsScope.launch {
+                            teamAvailBusy = true; teamAvailError = null
+                            try { teamAvailabilityRows = Repo.teamAvailability(teamAvailStart, teamAvailEnd) }
+                            catch (e: Exception) { teamAvailError = e.message ?: "Gagal memuat"; teamAvailabilityRows = emptyList() }
+                            finally { teamAvailBusy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Teal)) {
+                        Text(if (teamAvailBusy) "Memuat…" else "Tampilkan")
+                    }
+                    teamAvailError?.let { Text(it, color = androidx.compose.ui.graphics.Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) }
+                    if (!teamAvailBusy && teamAvailabilityRows.isEmpty() && teamAvailError == null) {
+                        Text("Tidak ada rekan yang cuti/izin pada rentang ini, atau data belum tersedia dari server.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    teamAvailabilityRows.forEach { row ->
+                        Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(row["name"]?.toString() ?: "—", color = Navy, fontWeight = FontWeight.Bold)
+                                Text("${row["category"] ?: "Izin"} · ${row["startDate"] ?: "—"}${if ((row["endDate"]?.toString() ?: "") != (row["startDate"]?.toString() ?: "")) " – ${row["endDate"]}" else ""}", color = Teal, style = MaterialTheme.typography.bodySmall)
+                                row["position"]?.toString()?.takeIf { it.isNotBlank() }?.let { Text(it, color = Muted, style = MaterialTheme.typography.labelSmall) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ showTeamAvailability = false }) { Text("Tutup") } }
+        )
+    }
+
+    if (showEditPhone) {
+        AlertDialog(
+            onDismissRequest = { showEditPhone = false },
+            title = { Text("Ubah nomor telepon", color = Navy, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editPhoneValue,
+                        onValueChange = { editPhoneValue = it.filter { c -> c.isDigit() || c == '+' }.take(16) },
+                        label = { Text("Nomor telepon / WhatsApp") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Perubahan dikirim ke HR untuk disetujui sebelum mengganti data profil.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    profileEditMessage?.let { Text(it, color = Teal, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    gpsScope.launch {
+                        try {
+                            Repo.requestProfileChange("phone", editPhoneValue.trim())
+                            profileEditMessage = "Pengajuan perubahan telepon dikirim ke HR."
+                            showEditPhone = false
+                        } catch (e: Exception) {
+                            profileEditMessage = e.message ?: "Gagal mengirim pengajuan."
+                        }
+                    }
+                }, enabled = editPhoneValue.trim().length >= 8) { Text("Kirim ke HR") }
+            },
+            dismissButton = { TextButton({ showEditPhone = false }) { Text("Batal") } }
+        )
+    }
+    if (showEditAddress) {
+        AlertDialog(
+            onDismissRequest = { showEditAddress = false },
+            title = { Text("Ubah alamat", color = Navy, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editAddressValue,
+                        onValueChange = { editAddressValue = it.uppercase() },
+                        label = { Text("Alamat") },
+                        minLines = 3, modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Perubahan dikirim ke HR untuk disetujui sebelum mengganti data profil.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    gpsScope.launch {
+                        try {
+                            Repo.requestProfileChange("address", editAddressValue.trim())
+                            profileEditMessage = "Pengajuan perubahan alamat dikirim ke HR."
+                            showEditAddress = false
+                        } catch (e: Exception) {
+                            profileEditMessage = e.message ?: "Gagal mengirim pengajuan."
+                        }
+                    }
+                }, enabled = editAddressValue.trim().length >= 5) { Text("Kirim ke HR") }
+            },
+            dismissButton = { TextButton({ showEditAddress = false }) { Text("Batal") } }
+        )
+    }
+    if (showEditEmergency) {
+        val relations = listOf("<pilih satu>", "Orang Tua", "Pasangan", "Saudara", "Teman", "Lainnya")
+        var relExpanded by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showEditEmergency = false },
+            title = { Text(if (editEmergencyIndex < emp.emergencyContacts.size) "Ubah kontak darurat" else "Tambah kontak darurat", color = Navy, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = emergencyDraft.name, onValueChange = { emergencyDraft = emergencyDraft.copy(name = NameFmt.title(it)) }, label = { Text("Nama") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = emergencyDraft.phone, onValueChange = { emergencyDraft = emergencyDraft.copy(phone = it.filter { c -> c.isDigit() || c == '+' }.take(16)) }, label = { Text("Nomor telepon") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Box {
+                        OutlinedButton(onClick = { relExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Hubungan: ${emergencyDraft.relation.ifBlank { "<pilih satu>" }}")
+                        }
+                        DropdownMenu(expanded = relExpanded, onDismissRequest = { relExpanded = false }) {
+                            relations.filter { it != "<pilih satu>" }.forEach { r ->
+                                DropdownMenuItem(text = { Text(r) }, onClick = { emergencyDraft = emergencyDraft.copy(relation = r); relExpanded = false })
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    gpsScope.launch {
+                        try {
+                            val list = emp.emergencyContacts.toMutableList()
+                            val entry = emergencyDraft.copy(name = emergencyDraft.name.trim(), phone = emergencyDraft.phone.trim(), relation = emergencyDraft.relation.trim())
+                            if (editEmergencyIndex in list.indices) list[editEmergencyIndex] = entry
+                            else if (list.size < 3) list.add(entry)
+                            Repo.saveEmergencyContacts(list)
+                            showEditEmergency = false
+                            onRefresh()
+                        } catch (e: Exception) {
+                            profileEditMessage = e.message ?: "Gagal menyimpan kontak darurat."
+                        }
+                    }
+                }, enabled = emergencyDraft.name.isNotBlank() && emergencyDraft.phone.length >= 8 && emergencyDraft.relation.isNotBlank() && emergencyDraft.relation != "<pilih satu>") { Text("Simpan") }
+            },
+            dismissButton = {
+                Row {
+                    if (editEmergencyIndex in emp.emergencyContacts.indices) {
+                        TextButton(onClick = {
+                            gpsScope.launch {
+                                try {
+                                    val list = emp.emergencyContacts.toMutableList()
+                                    list.removeAt(editEmergencyIndex)
+                                    Repo.saveEmergencyContacts(list)
+                                    showEditEmergency = false
+                                    onRefresh()
+                                } catch (_: Exception) { }
+                            }
+                        }) { Text("Hapus", color = androidx.compose.ui.graphics.Color(0xFFB42318)) }
+                    }
+                    TextButton({ showEditEmergency = false }) { Text("Batal") }
+                }
+            }
+        )
+    }
+    profileEditMessage?.let {
+        // lightweight inline notice near profile
+    }
+        ProfileLightboxDialogs(
         photoUrl = privateMasterPhotoUrl,
         showPhoto = expandedProfilePhoto,
         qrBitmap = expandedProfileQr,
@@ -1889,7 +2116,7 @@ private fun HomeScreen(
         } },
         confirmButton = { TextButton(onClick = { val r = overtimeReason.trim(); val t = overtimeEndTime.trim(); if (r.isNotEmpty() && runCatching { LocalTime.parse(t); true }.getOrDefault(false)) { showOvertime = false; overtimeReason = ""; onStartOvertime(r, t) } }) { Text("Kirim Pengajuan") } },
         dismissButton = { TextButton(onClick = { showOvertime = false }) { Text("Batal") } })
-    if (showAbsence) UnifiedRequestDialog(emp, onDismiss = { showAbsence = false }, onSubmit = { category, leaveType, startDate, endDate, reason, time, photo -> showAbsence = false; onRequest(category, leaveType, startDate, endDate, reason, time, photo) })
+    if (showAbsence) UnifiedRequestDialog(emp, onDismiss = { showAbsence = false }, onSubmit = { category, leaveType, startDate, endDate, reason, time, photos -> showAbsence = false; onRequest(category, leaveType, startDate, endDate, reason, time, photos) })
     selectedNotice?.let { n ->
         AlertDialog(onDismissRequest = { selectedNotice = null },
             title = { Text(n["judul"].toString().ifBlank { "Pemberitahuan" }, color = Navy, fontWeight = FontWeight.Bold) },
@@ -1989,7 +2216,7 @@ private fun helpStatusLabel(status: String?): String = when (status) {
     var conversations by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
     var selected by remember { mutableStateOf<Map<String, Any?>?>(null) }
     var messages by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
-    var category by remember { mutableStateOf("Kendala aplikasi") }
+    var category by remember { mutableStateOf("<pilih satu>") }
     var requestDate by remember { mutableStateOf(LocalDate.now(Config.ZONE).toString()) }
     var categoryExpanded by remember { mutableStateOf(false) }
     var subject by remember { mutableStateOf("") }
@@ -2050,12 +2277,7 @@ private fun helpStatusLabel(status: String?): String = when (status) {
                         }
                     }
                     if (creating) {
-                        OutlinedTextField(value = requestDate, onValueChange = { }, label = { Text("Tanggal") }, modifier = Modifier.fillMaxWidth().clickable {
-                            val d = runCatching { LocalDate.parse(requestDate) }.getOrDefault(LocalDate.now(Config.ZONE))
-                            DatePickerDialog(ctx, { _, y, m, day -> requestDate = LocalDate.of(y, m + 1, day).toString() }, d.year, d.monthValue - 1, d.dayOfMonth).apply {
-                                setOnShowListener { window?.setLayout((context.resources.displayMetrics.widthPixels * 0.92f).toInt(), android.view.ViewGroup.LayoutParams.WRAP_CONTENT) }
-                            }.show()
-                        }, readOnly = true, singleLine = true, trailingIcon = { FeatureArtwork(R.drawable.calendar_schedule, Modifier.size(24.dp), "Pilih tanggal") })
+                        AppDateField(value = requestDate, onValueChange = { requestDate = it }, label = "Tanggal")
                         Text("Kategori", color = Muted, style = MaterialTheme.typography.labelMedium)
                         Box(Modifier.fillMaxWidth()) {
                             OutlinedButton(onClick = { categoryExpanded = true }, modifier = Modifier.fillMaxWidth()) {
@@ -2075,7 +2297,7 @@ private fun helpStatusLabel(status: String?): String = when (status) {
                                 catch (e: Exception) { error = e.message ?: "Pesan gagal dikirim." }
                                 finally { busy = false }
                             }
-                        }, enabled = !busy && subject.isNotBlank() && body.isNotBlank() && requestDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}")), modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Mengirim…" else "Kirim ke HR") }
+                        }, enabled = !busy && subject.isNotBlank() && body.isNotBlank() && requestDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) && category != "<pilih satu>", modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Mengirim…" else "Kirim ke HR") }
                     } else {
                         if (busy && conversations.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
                         if (conversations.isEmpty() && !busy) Text("Belum ada percakapan. Tekan Buat Pesan untuk menghubungi HR.", color = Muted)
@@ -2119,6 +2341,16 @@ private fun helpStatusLabel(status: String?): String = when (status) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
         Text(label, color = Muted, modifier = Modifier.widthIn(min = 104.dp, max = 132.dp), style = MaterialTheme.typography.bodySmall)
         Text(value.ifBlank { "—" }, color = Ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+    }
+}
+
+@Composable private fun ProfileFieldEditable(label: String, value: String, onEdit: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Muted, modifier = Modifier.widthIn(min = 104.dp, max = 132.dp), style = MaterialTheme.typography.bodySmall)
+        Text(value.ifBlank { "—" }, color = Ink, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        TextButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+            Text("Ubah", color = Teal, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
@@ -2282,181 +2514,202 @@ private fun EmployeeMonthlyCalendar(
 @Composable
 private fun UnifiedRequestDialog(
     emp: Employee, onDismiss: () -> Unit,
-    onSubmit: (String, String, String, String, String, String?, ByteArray?) -> Unit
+    onSubmit: (String, String, String, String, String, String?, List<ByteArray>) -> Unit
 ) {
     val ctx = LocalContext.current
     val categories = listOf("Datang Terlambat", "Izin Pulang Lebih Cepat", "Izin Keluar Sementara", "Tidak Masuk", "Cuti")
-    // Submenu jenis cuti: hanya tampil ketika kategori "Cuti" dipilih.
     val leaveTypes = listOf("Cuti Menikah", "Cuti Keluarga Meninggal", "Cuti Opname (Rawat Inap)", "Cuti Bencana Alam", "Cuti Lainnya")
-    var category by remember { mutableStateOf(categories[0]) }
-    var leaveType by remember { mutableStateOf(leaveTypes[0]) }
+    val placeholder = "<pilih satu>"
+    var category by remember { mutableStateOf(placeholder) }
+    var leaveType by remember { mutableStateOf(placeholder) }
     var expanded by remember { mutableStateOf(false) }
     var leaveExpanded by remember { mutableStateOf(false) }
     var reason by remember { mutableStateOf("") }
     var startDate by remember { mutableStateOf(LocalDate.now(Config.ZONE).toString()) }
     var endDate by remember { mutableStateOf(LocalDate.now(Config.ZONE).toString()) }
-    var requestedTime by remember { mutableStateOf("") }          // kosong sampai karyawan mengisi
+    var requestedTime by remember { mutableStateOf("") }
     var fromTime by remember { mutableStateOf("") }
     var toTime by remember { mutableStateOf("") }
-    var photo by remember { mutableStateOf<ByteArray?>(null) }
-    var photoLabel by remember { mutableStateOf("Belum ada foto (opsional)") }
+    var photos by remember { mutableStateOf<List<ByteArray>>(emptyList()) }
+    var photoLabel by remember { mutableStateOf("Belum ada dokumen (opsional, maks. 3 file × 2 MB)") }
     var camUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val maxBytes = 2 * 1024 * 1024
-
-    fun chooseDate(initial: String, update: (String) -> Unit) {
-        val d = try { LocalDate.parse(initial) } catch (_: Exception) { LocalDate.now(Config.ZONE) }
-        DatePickerDialog(ctx, { _, y, m, day -> update(LocalDate.of(y, m + 1, day).toString()) }, d.year, d.monthValue - 1, d.dayOfMonth).apply {
-            setOnShowListener { window?.setLayout((context.resources.displayMetrics.widthPixels * 0.92f).toInt(), android.view.ViewGroup.LayoutParams.WRAP_CONTENT) }
-        }.show()
-    }
-    /** Foto pendukung selalu dikompres agar <= 2 MB. */
-    fun accept(bmp: Bitmap?) {
-        if (bmp == null) { photoLabel = "Gambar tidak dapat dibaca"; return }
-        val bytes = ImageUtil.compressJpeg(bmp, maxBytes)
-        photo = bytes
-        photoLabel = "Foto terpilih (%.1f MB dari maks. 2 MB)".format(bytes.size / 1048576.0)
-    }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) accept(ImageUtil.decodeUri(ctx, uri, 2000))
-    }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok) accept(camUri?.let { ImageUtil.decodeUri(ctx, it, 2000) })
-    }
-    fun takePhoto() {
-        val f = java.io.File(ctx.cacheDir, "pendukung_${System.currentTimeMillis()}.jpg")
-        val u = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
-        camUri = u
-        camera.launch(u)
-    }
+    val maxFiles = 3
 
     val isLate = category == "Datang Terlambat"
     val isEarlyOut = category == "Izin Pulang Lebih Cepat"
     val isTempOut = category == "Izin Keluar Sementara"
     val isCuti = category == "Cuti"
     val isCutiLainnya = isCuti && leaveType == "Cuti Lainnya"
-    val from = runCatching { LocalTime.parse(fromTime) }.getOrNull()
-    val to = runCatching { LocalTime.parse(toTime) }.getOrNull()
-    val validRange = from != null && to != null && to.isAfter(from)
-    // Semua waktu HH:mm yang valid diterima, termasuk 00:00.
-    val validTime = runCatching { LocalTime.parse(requestedTime) }.isSuccess
+    val categoryChosen = category != placeholder
+    val leaveChosen = !isCuti || leaveType != placeholder
+
+    // Preview potongan saldo cuti (hari kerja)
+    val deductionDays = remember(startDate, endDate, isCuti, emp.workDays) {
+        if (!isCuti) 0 else {
+            val s = runCatching { LocalDate.parse(startDate) }.getOrNull()
+            val e = runCatching { LocalDate.parse(endDate) }.getOrNull()
+            if (s != null && e != null) countWorkDays(s, e, emp.workDays) else 0
+        }
+    }
+
+    fun accept(bmp: android.graphics.Bitmap?) {
+        if (bmp == null) { photoLabel = "Gambar tidak dapat dibaca"; return }
+        if (photos.size >= maxFiles) { photoLabel = "Maksimal $maxFiles dokumen"; return }
+        val bytes = ImageUtil.compressJpeg(bmp, maxBytes)
+        photos = photos + bytes
+        photoLabel = "${photos.size} dokumen terpilih (masing-masing ≤ 2 MB)"
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) accept(ImageUtil.decodeUri(ctx, uri, 2000))
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) accept(camUri?.let { ImageUtil.decodeUri(ctx, it) })
+    }
+    fun takePhoto() {
+        val f = java.io.File(ctx.cacheDir, "req_${System.currentTimeMillis()}.jpg")
+        val u = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+        camUri = u
+        camera.launch(u)
+    }
+
+    val validTime = requestedTime.matches(Regex("([01]\\d|2[0-3]):[0-5]\\d"))
+    val validRange = fromTime.matches(Regex("([01]\\d|2[0-3]):[0-5]\\d")) && toTime.matches(Regex("([01]\\d|2[0-3]):[0-5]\\d"))
+    val canSubmit = categoryChosen && leaveChosen && reason.isNotBlank() && startDate <= endDate &&
+        (!isLate || validTime) && (!isTempOut || validRange)
+
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("Pengajuan Izin") },
-        modifier = Modifier.fillMaxWidth(0.96f),
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = emp.name, onValueChange = {}, readOnly = true, label = { Text("Nama karyawan") }, modifier = Modifier.fillMaxWidth(),
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9),
-                    focusedContainerColor = androidx.compose.ui.graphics.Color.White
-                ))
-            Box {
-                OutlinedButton(
-                    onClick = { expanded = true }, modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9))
-                ) { Text("Jenis pengajuan: $category") }
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    categories.forEach { item ->
-                        DropdownMenuItem(text = { Text(item) }, onClick = {
-                            category = item; expanded = false
-                            if (item == "Cuti") { leaveType = leaveTypes[0]; reason = leaveTypes[0] } else if (reason in leaveTypes) reason = ""
-                        })
-                    }
-                }
-            }
-            if (isCuti) {
+        onDismissRequest = onDismiss,
+        title = { Text("Pengajuan Izin / Cuti", color = Navy, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Box {
                     OutlinedButton(
-                        onClick = { leaveExpanded = true }, modifier = Modifier.fillMaxWidth(),
+                        onClick = { expanded = true },
+                        modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9))
-                    ) { Text("Pilih jenis cuti: $leaveType") }
-                    DropdownMenu(expanded = leaveExpanded, onDismissRequest = { leaveExpanded = false }) {
-                        leaveTypes.forEach { jenis ->
-                            DropdownMenuItem(text = { Text(jenis) }, onClick = {
-                                leaveType = jenis; leaveExpanded = false
-                                // Jenis selain "Lainnya" otomatis menjadi alasan; "Lainnya" wajib dijelaskan sendiri.
-                                reason = if (jenis == "Cuti Lainnya") "" else jenis
+                    ) { Text("Jenis pengajuan: $category") }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        categories.forEach { item ->
+                            DropdownMenuItem(text = { Text(item) }, onClick = {
+                                category = item; expanded = false
+                                if (item == "Cuti") {
+                                    leaveType = placeholder
+                                    reason = ""
+                                } else if (reason in leaveTypes) reason = ""
                             })
                         }
                     }
                 }
-                Card(colors = CardDefaults.cardColors(containerColor = TealPale), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("KETENTUAN POTONGAN SALDO CUTI", color = Teal, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
-                        Text("• Hari yang menempel hari merah/Minggu (H-1/H+1) → potong 3 hari", color = Navy, style = MaterialTheme.typography.bodySmall)
-                        Text("• Hari kerja biasa (Selasa–Jumat) → potong 1 hari", color = Navy, style = MaterialTheme.typography.bodySmall)
-                        Text("• Cuti Menikah: 3 hari pertama gratis · Cuti Keluarga Meninggal: 2 hari pertama gratis", color = Navy, style = MaterialTheme.typography.bodySmall)
-                        Text("• Cuti Opname & Cuti Bencana Alam: tidak memotong saldo · Cuti Lainnya: potongan ditentukan HR", color = Navy, style = MaterialTheme.typography.bodySmall)
+                if (isCuti) {
+                    Box {
+                        OutlinedButton(
+                            onClick = { leaveExpanded = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9))
+                        ) { Text("Pilih jenis cuti: $leaveType") }
+                        DropdownMenu(expanded = leaveExpanded, onDismissRequest = { leaveExpanded = false }) {
+                            leaveTypes.forEach { jenis ->
+                                DropdownMenuItem(text = { Text(jenis) }, onClick = {
+                                    leaveType = jenis; leaveExpanded = false
+                                    if (jenis != "Cuti Lainnya") reason = jenis else reason = ""
+                                })
+                            }
+                        }
                     }
                 }
-            }
-            OutlinedTextField(
-                value = startDate, onValueChange = {}, readOnly = true, label = { Text(if (isLate) "Tanggal kedatangan" else if (isTempOut) "Tanggal" else "Tanggal mulai") },
-                modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton({ chooseDate(startDate) { startDate = it; if (endDate < it) endDate = it } }) { Text("Kalender") } },
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9),
-                    focusedContainerColor = androidx.compose.ui.graphics.Color.White
+                AppDateField(
+                    value = startDate,
+                    onValueChange = { startDate = it; if (endDate < it) endDate = it },
+                    label = if (isLate) "Tanggal kedatangan" else if (isTempOut) "Tanggal" else "Tanggal mulai"
                 )
-            )
-            if (!isLate && !isEarlyOut && !isTempOut) OutlinedTextField(
-                value = endDate, onValueChange = {}, readOnly = true, label = { Text("Tanggal sampai") },
-                modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton({ chooseDate(endDate) { endDate = it } }) { Text("Kalender") } },
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9),
-                    focusedContainerColor = androidx.compose.ui.graphics.Color.White
-                )
-            )
-            if (isLate) MaskedField(
-                value = requestedTime, onValueChange = { requestedTime = it }, mask = "##:##",
-                label = "Jam kedatangan", placeholder = "HH:mm", modifier = Modifier.fillMaxWidth(),
-                isError = requestedTime.length == 5 && !validTime
-            )
-            if (isTempOut) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MaskedField(value = fromTime, onValueChange = { fromTime = it }, mask = "##:##",
-                        label = "Dari jam", placeholder = "HH:mm", modifier = Modifier.weight(1f),
-                        isError = fromTime.length == 5 && from == null)
-                    MaskedField(value = toTime, onValueChange = { toTime = it }, mask = "##:##",
-                        label = "Sampai jam", placeholder = "HH:mm", modifier = Modifier.weight(1f),
-                        isError = toTime.length == 5 && !validRange)
-                }
-            }
-            if (!isCuti || isCutiLainnya) {
-                OutlinedTextField(
-                    value = reason, onValueChange = { reason = it },
-                    label = { Text(when { isCuti -> "Jelaskan alasan cuti (wajib)"; category == "Izin Pulang Lebih Cepat" -> "Alasan pulang lebih cepat"; else -> "Alasan" }) },
-                    minLines = 2, modifier = Modifier.fillMaxWidth(),
-                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9),
-                        focusedContainerColor = androidx.compose.ui.graphics.Color.White
+                if (!isLate && !isEarlyOut && !isTempOut) {
+                    AppDateField(
+                        value = endDate,
+                        onValueChange = { endDate = it },
+                        label = "Tanggal sampai",
+                        minDate = runCatching { LocalDate.parse(startDate) }.getOrNull()
                     )
-                )
-                if (isCutiLainnya) Text("Karena jenis cuti adalah Lainnya, potongan saldo akan ditentukan oleh HR pada aplikasi Desktop.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            }
-            Text("Foto pendukung dokumen (opsional, maks. 2 MB)", color = Ink, style = MaterialTheme.typography.labelLarge)
-            Text(photoLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ picker.launch("image/*") }) {
-                    Icon(painterResource(R.drawable.ic_gallery), contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Galeri")
                 }
-                OutlinedButton({ takePhoto() }) {
-                    Icon(painterResource(R.drawable.ic_camera), contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Kamera")
+                if (isCuti && categoryChosen) {
+                    Surface(color = TealPale, shape = RoundedCornerShape(12.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Preview potongan saldo", color = Teal, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                if (deductionDays > 0) "Perkiraan $deductionDays hari kerja akan dipotong dari saldo cuti (hari non-kerja tidak dihitung)."
+                                else "Pilih rentang tanggal untuk melihat perkiraan potongan.",
+                                color = Ink, style = MaterialTheme.typography.bodySmall
+                            )
+                            Text("Angka final dapat disesuaikan HR saat persetujuan.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
-                if (photo != null) TextButton({ photo = null; photoLabel = "Belum ada foto (opsional)" }) { Text("Hapus foto") }
+                if (isLate) {
+                    OutlinedTextField(
+                        value = requestedTime, onValueChange = { v -> if (v.length <= 5 && v.all { it.isDigit() || it == ':' }) requestedTime = v },
+                        label = { Text("Jam kedatangan (HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (isTempOut) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = fromTime, onValueChange = { v -> if (v.length <= 5 && v.all { it.isDigit() || it == ':' }) fromTime = v }, label = { Text("Dari (HH:mm)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = toTime, onValueChange = { v -> if (v.length <= 5 && v.all { it.isDigit() || it == ':' }) toTime = v }, label = { Text("Sampai (HH:mm)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                }
+                if (!isCuti || isCutiLainnya || (isCuti && leaveType == placeholder)) {
+                    if (!isCuti || isCutiLainnya) {
+                        OutlinedTextField(
+                            value = reason, onValueChange = { reason = it },
+                            label = { Text(when {
+                                isCuti -> "Jelaskan alasan cuti (wajib)"
+                                category == "Izin Pulang Lebih Cepat" -> "Alasan pulang lebih cepat"
+                                else -> "Alasan"
+                            }) },
+                            minLines = 2, modifier = Modifier.fillMaxWidth()
+                        )
+                        if (isCutiLainnya) Text("Karena jenis cuti adalah Lainnya, potongan saldo akan ditentukan oleh HR pada aplikasi Desktop.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Text("Dokumen pendukung (opsional, maks. $maxFiles file × 2 MB)", color = Ink, style = MaterialTheme.typography.labelLarge)
+                Text(photoLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ picker.launch("image/*") }, enabled = photos.size < maxFiles) {
+                        Icon(painterResource(R.drawable.ic_gallery), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Galeri")
+                    }
+                    OutlinedButton({ takePhoto() }, enabled = photos.size < maxFiles) {
+                        Icon(painterResource(R.drawable.ic_camera), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Kamera")
+                    }
+                    if (photos.isNotEmpty()) TextButton({ photos = emptyList(); photoLabel = "Belum ada dokumen (opsional, maks. 3 file × 2 MB)" }) { Text("Hapus semua") }
+                }
             }
-        } },
+        },
         confirmButton = {
             TextButton(
-                enabled = reason.isNotBlank() && startDate <= endDate && (!isLate || validTime) && (!isTempOut || validRange),
-                onClick = { onSubmit(category, if (isCuti) leaveType else "", startDate, if (isEarlyOut || isTempOut) startDate else endDate, reason.trim(), if (isLate) requestedTime else if (isTempOut) "$fromTime-$toTime" else null, photo) }
+                enabled = canSubmit,
+                onClick = {
+                    onSubmit(
+                        category,
+                        if (isCuti) leaveType else "",
+                        startDate,
+                        if (isEarlyOut || isTempOut) startDate else endDate,
+                        reason.trim().ifBlank { if (isCuti && leaveType != placeholder) leaveType else reason.trim() },
+                        if (isLate) requestedTime else if (isTempOut) "$fromTime-$toTime" else null,
+                        photos
+                    )
+                }
             ) { Text("Kirim") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
     )
 }
+
 
 @Composable
 private fun AttendanceTime(label: String, value: String, modifier: Modifier = Modifier) {

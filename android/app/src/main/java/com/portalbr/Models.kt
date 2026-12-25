@@ -71,7 +71,9 @@ data class Employee(
     val joinDate: String = "",
     val registeredAt: String = "",
     val lifecycleReason: String = "",
-    val lifecycleEffectiveDate: String = ""
+    val lifecycleEffectiveDate: String = "",
+    /** Maks. 3 kontak; 1 kolom JSON di database. */
+    val emergencyContacts: List<EmergencyContact> = emptyList()
 ) {
     val active get() = status == "active" && position.isNotBlank()
 
@@ -122,18 +124,50 @@ data class Employee(
                 joinDate = d.getString("joinDate") ?: d.getString("startDate") ?: d.getString("hireDate") ?: d.getString("employmentStartDate") ?: "",
                 registeredAt = d.getString("registeredAt") ?: "",
                 lifecycleReason = d.getString("lifecycleReason") ?: "",
-                lifecycleEffectiveDate = d.getString("lifecycleEffectiveDate") ?: ""
+                lifecycleEffectiveDate = d.getString("lifecycleEffectiveDate") ?: "",
+                emergencyContacts = parseEmergencyContacts(d.get("emergencyContacts"))
             )
+        }
+
+        private fun parseEmergencyContacts(raw: Any?): List<EmergencyContact> {
+            val list: List<*> = when (raw) {
+                is List<*> -> raw
+                is String -> runCatching {
+                    val a = org.json.JSONArray(raw)
+                    (0 until a.length()).map { a.get(it) }
+                }.getOrDefault(emptyList<Any>())
+                else -> emptyList<Any>()
+            }
+            return list.mapNotNull { item ->
+                val m = when (item) {
+                    is Map<*, *> -> item.entries.associate { it.key.toString() to it.value }
+                    is org.json.JSONObject -> item.keys().asSequence().associateWith { k -> item.get(k) }
+                    else -> return@mapNotNull null
+                }
+                val name = m["name"]?.toString().orEmpty()
+                val phone = m["phone"]?.toString().orEmpty()
+                val relation = m["relation"]?.toString().orEmpty()
+                if (name.isBlank() && phone.isBlank()) null
+                else EmergencyContact(name = name, phone = phone, relation = relation)
+            }.take(3)
         }
     }
 }
+
+
+/** Kontak darurat karyawan. Disimpan sebagai 1 field JSON `emergencyContacts` (array, maks. 3) agar hemat kolom. */
+data class EmergencyContact(
+    val name: String = "",
+    val phone: String = "",
+    val relation: String = ""   // Orang Tua / Pasangan / Saudara / Teman / Lainnya
+)
 
 data class DayRecord(val date: String, val inTime: String?, val outTime: String?, val lateMinutes: Int)
 
 
 data class AbsenceRecord(val date: String, val reason: String, val status: String, val endDate: String = "")
 
-data class PermissionRecord(val date: String, val endDate: String, val category: String, val reason: String, val status: String, val requestedTime: String?)
+data class PermissionRecord(val id: String = "", val date: String, val endDate: String, val category: String, val reason: String, val status: String, val requestedTime: String?, val leaveType: String = "")
 
 
 data class OvertimeRecord(

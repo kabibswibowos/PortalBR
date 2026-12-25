@@ -223,9 +223,10 @@ object Repo {
         return ts
     }
 
-    suspend fun submitAbsence(uid: String, emp: Employee, startDate: String, endDate: String, reason: String, category: String, photoPath: String?, timeRange: String? = null, leaveType: String = "") {
+    suspend fun submitAbsence(uid: String, emp: Employee, startDate: String, endDate: String, reason: String, category: String, photoPath: String?, timeRange: String? = null, leaveType: String = "", attachments: List<String> = emptyList()) {
         val body = JSONObject().put("startDate", startDate).put("endDate", endDate)
-            .put("reason", reason).put("category", category).put("attachment", photoPath ?: "")
+            .put("reason", reason).put("category", category).put("attachment", photoPath ?: attachments.firstOrNull() ?: "")
+        if (attachments.isNotEmpty()) body.put("attachments", JSONArray(attachments))
         // Jenis cuti (menikah / keluarga meninggal / opname / bencana alam / lainnya) hanya untuk kategori Cuti.
         if (leaveType.isNotBlank()) body.put("leaveType", leaveType)
         // Hanya Izin Keluar Sementara yang membawa rentang jam "HH:mm-HH:mm".
@@ -233,9 +234,45 @@ object Repo {
         Api.call("ajukan_izin", body)
     }
 
-    suspend fun submitLatePermission(uid: String, emp: Employee, date: String, reason: String, requestedTime: String, photoPath: String?) {
-        Api.call("ajukan_terlambat", JSONObject().put("date", date).put("reason", reason)
-            .put("requestedTime", requestedTime).put("attachment", photoPath ?: ""))
+    suspend fun submitLatePermission(uid: String, emp: Employee, date: String, reason: String, requestedTime: String, photoPath: String?, attachments: List<String> = emptyList()) {
+        val body = JSONObject().put("date", date).put("reason", reason)
+            .put("requestedTime", requestedTime).put("attachment", photoPath ?: attachments.firstOrNull() ?: "")
+        if (attachments.isNotEmpty()) body.put("attachments", JSONArray(attachments))
+        Api.call("ajukan_terlambat", body)
+    }
+
+    /** Batalkan pengajuan izin/cuti yang masih pending. Prioritas fitur. */
+    suspend fun cancelPermission(requestId: String, reason: String = "") {
+        Api.call("batalkan_izin", JSONObject().put("requestId", requestId).put("reason", reason))
+    }
+
+    /** Ajukan perubahan telepon/alamat — menunggu persetujuan HR. Tidak menambah kolom permanen di tabel karyawan. */
+    suspend fun requestProfileChange(field: String, newValue: String) {
+        Api.call("ajukan_ubah_profil", JSONObject().put("field", field).put("newValue", newValue))
+    }
+
+    /** Simpan kontak darurat (array maks. 3) ke 1 kolom JSON `emergencyContacts`. */
+    suspend fun saveEmergencyContacts(contacts: List<EmergencyContact>) {
+        val arr = JSONArray()
+        contacts.take(3).forEach { c ->
+            arr.put(JSONObject().put("name", c.name.trim()).put("phone", c.phone.trim()).put("relation", c.relation.trim()))
+        }
+        Api.call("simpan_kontak_darurat", JSONObject().put("emergencyContacts", arr))
+    }
+
+    /** Ketersediaan tim (siapa cuti/izin) pada rentang tanggal. Koleksi terpisah — tanpa kolom karyawan baru. */
+    suspend fun teamAvailability(startDate: String, endDate: String): List<Map<String, Any?>> {
+        val arr = Api.call("ketersediaan_tim", JSONObject().put("startDate", startDate).put("endDate", endDate)).optJSONArray("rows") ?: return emptyList()
+        return (0 until arr.length()).map { jsonMap(arr.getJSONObject(it)) }
+    }
+
+    /** Preview potongan saldo cuti (hari kerja) untuk rentang tanggal. Server boleh mengembalikan workDays; fallback hitung lokal. */
+    suspend fun leaveDeductionPreview(startDate: String, endDate: String, leaveType: String = ""): Map<String, Any?> {
+        return try {
+            jsonMap(Api.call("preview_potongan_cuti", JSONObject().put("startDate", startDate).put("endDate", endDate).put("leaveType", leaveType)))
+        } catch (_: Exception) {
+            emptyMap()
+        }
     }
 
     suspend fun approvedLatePermission(uid: String, date: String): DocumentSnapshot? {
@@ -301,7 +338,22 @@ object Repo {
 
     suspend fun permissionHistory(uid: String): List<PermissionRecord> {
         val arr = Api.call("riwayat_izin").optJSONArray("rows") ?: return emptyList()
-        return (0 until arr.length()).map { i -> val o = arr.getJSONObject(i); PermissionRecord(o.optString("startDate"), o.optString("endDate"), o.optString("category"), o.optString("reason"), o.optString("status", "pending"), o.optString("requestedTime").ifBlank { if (o.optString("fromTime").isBlank()) null else "${o.optString("fromTime")}-${o.optString("toTime")}" }) }
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            val requested = o.optString("requestedTime").ifBlank {
+                if (o.optString("fromTime").isBlank()) null else "${o.optString("fromTime")}-${o.optString("toTime")}"
+            }
+            PermissionRecord(
+                id = o.optString("$" + "id").ifBlank { o.optString("id") },
+                date = o.optString("startDate"),
+                endDate = o.optString("endDate"),
+                category = o.optString("category"),
+                reason = o.optString("reason"),
+                status = o.optString("status", "pending"),
+                requestedTime = requested,
+                leaveType = o.optString("leaveType")
+            )
+        }
     }
 
     suspend fun history(uid: String, emp: Employee): List<DayRecord> {

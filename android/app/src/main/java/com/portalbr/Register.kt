@@ -212,7 +212,15 @@ internal fun RegisterForm(
             MaskedField(
                 value = d.birth, onValueChange = { set(d.copy(birth = it, nikConfirmed = false)) }, mask = "##/##/####",
                 label = "Tanggal lahir", placeholder = "dd/mm/yyyy", modifier = Modifier.fillMaxWidth(),
-                trailingIcon = { TextButton({ pickDate() }) { Text("Kalender", color = Teal, fontWeight = FontWeight.Bold) } }
+                trailingIcon = {
+                    IconButton(onClick = { pickDate() }) {
+                        androidx.compose.foundation.Image(
+                            painter = painterResource(R.drawable.calendar_schedule),
+                            contentDescription = "Pilih tanggal",
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
             )
             Text("Umur: ${ageFromBirth(d.birth)?.let { "$it tahun" } ?: "Belum tersedia"}", color = Muted, style = MaterialTheme.typography.bodySmall)
             Text("Jenis kelamin", color = Muted, style = MaterialTheme.typography.labelMedium)
