@@ -1818,6 +1818,9 @@ private fun HomeScreen(
     }
 }
 
+    }
+}
+
 private fun helpStatusLabel(status: String?): String = when (status) {
     "new" -> "Baru"
     "processing" -> "Diproses"
