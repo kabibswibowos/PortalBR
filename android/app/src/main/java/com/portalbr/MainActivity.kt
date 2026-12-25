@@ -515,10 +515,7 @@ private fun AppRoot(activity: Activity) {
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Image(painter = painterResource(id = R.drawable.portal_br_logo), contentDescription = "Logo PT Belgindo Raya", modifier = Modifier.size(112.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
-                Spacer(Modifier.height(18.dp))
-                Text("Aplikasi Portal", color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("PT. Belgindo Raya", color = Muted, style = MaterialTheme.typography.titleMedium)
+                Image(painter = painterResource(id = R.drawable.welcome_portal_br), contentDescription = "Portal BR – PT. Belgindo Raya", modifier = Modifier.fillMaxWidth().height(280.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
                 Spacer(Modifier.height(22.dp))
                 CircularProgressIndicator(color = Teal)
             }
@@ -656,51 +653,19 @@ internal fun BrandHeader(subtitle: String = "ABSENSI KARYAWAN", modifier: Modifi
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier
+        modifier = modifier.height(42.dp)
     ) {
         Surface(
             color = androidx.compose.ui.graphics.Color.White,
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
             shadowElevation = 2.dp,
-            modifier = Modifier.size(50.dp)
+            modifier = Modifier.size(42.dp)
         ) {
-            FeatureArtwork(R.drawable.portal_br_logo, Modifier.padding(4.dp), "Portal BR")
+            FeatureArtwork(R.drawable.portal_br_logo, Modifier.padding(1.dp), "Portal BR")
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Portal BR", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
             Text(subtitle, color = Muted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-@Composable
-private fun CompactPageHeader(
-    title: String,
-    artwork: Int,
-    onCalendar: () -> Unit,
-    onHelp: () -> Unit,
-    extraAction: (@Composable () -> Unit)? = null
-) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        FeatureArtwork(artwork, Modifier.size(32.dp), title)
-        Text(
-            title,
-            modifier = Modifier.weight(1f),
-            color = Navy,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.ExtraBold,
-            maxLines = 1
-        )
-        extraAction?.invoke()
-        IconButton(onClick = onCalendar, modifier = Modifier.size(38.dp)) {
-            FeatureArtwork(R.drawable.calendar_schedule, Modifier.size(25.dp), "Kalender")
-        }
-        IconButton(onClick = onHelp, modifier = Modifier.size(38.dp)) {
-            FeatureArtwork(R.drawable.help_center, Modifier.size(25.dp), "Bantuan")
         }
     }
 }
@@ -1216,42 +1181,8 @@ private fun HomeScreen(
         }
     ) { inset ->
         Column(Modifier.fillMaxSize().background(Warm).verticalScroll(rememberScrollState())
-            .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = inset.calculateBottomPadding() + if (selectedTab == 0) 90.dp else 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (selectedTab != 0) {
-                val pageTitle = when (selectedTab) {
-                    1 -> "Riwayat absensi"
-                    2 -> "Absensi"
-                    3 -> "Pemberitahuan"
-                    4 -> "Profil karyawan"
-                    6 -> "Pengaturan"
-                    7 -> "Persetujuan lembur tim"
-                    8 -> "Cuti tahunan saya"
-                    9 -> "Pusat bantuan"
-                    else -> "Portal BR"
-                }
-                val pageIcon = when (selectedTab) {
-                    1 -> R.drawable.attendance_history
-                    2 -> R.drawable.attendance_clock
-                    3 -> R.drawable.notification_bell
-                    4 -> R.drawable.employee_profile
-                    6 -> R.drawable.schedule_adjust
-                    7 -> R.drawable.team_approval
-                    8 -> R.drawable.leave_request
-                    9 -> R.drawable.help_center
-                    else -> R.drawable.home_house
-                }
-                CompactPageHeader(
-                    pageTitle, pageIcon,
-                    onCalendar = { showCalendar = true },
-                    onHelp = { if (selectedTab != 9) navigateToTab(9) },
-                    extraAction = when (selectedTab) {
-                        4 -> ({ TextButton(onClick = onLogout) { Text("Keluar") } })
-                        9 -> ({ TextButton(onClick = { navigateBackToPreviousTabOrHome() }) { Text("Kembali") } })
-                        else -> null
-                    }
-                )
-            }
+            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = inset.calculateBottomPadding() + if (selectedTab == 0) 90.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (selectedTab) {
                 0 -> {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1430,6 +1361,8 @@ private fun HomeScreen(
                     }
                 }
                 1 -> {
+                    BrandHeader("RIWAYAT KEHADIRAN")
+                    SectionHeading("Riwayat absensi", R.drawable.attendance_history)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { attendanceYear--; annualHistoryRows = emptyList() }) { Text("‹ Tahun") }
                         Text(attendanceYear.toString(), color = Navy, fontWeight = FontWeight.Bold)
@@ -1472,6 +1405,11 @@ private fun HomeScreen(
                     } } }
                 }
                 3 -> {
+                    BrandHeader("NOTIFIKASI")
+                    // Jarak antara header halaman dan isi pemberitahuan dirapikan agar daftar
+                    // tidak menempel langsung pada header.
+                    Spacer(Modifier.height(6.dp))
+                    SectionHeading("Pemberitahuan perusahaan", R.drawable.notification_bell)
                     noticeStatus?.let { Text(it, color = Muted) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         // Chip filter dapat menggulir horizontal agar tidak menabrak tombol Muat ulang di layar sempit.
@@ -1531,6 +1469,8 @@ private fun HomeScreen(
                 }
                 9 -> HelpCenterPage(onBack = { navigateBackToPreviousTabOrHome() })
                 6 -> {
+                    BrandHeader("PENGATURAN APLIKASI")
+                    SectionHeading("Pengaturan", R.drawable.schedule_adjust)
                     Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
                         Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("PENGINGAT ABSENSI", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
@@ -1595,6 +1535,8 @@ private fun HomeScreen(
                     )
                 }
                 7 -> {
+                    BrandHeader("TUGAS MANDOR")
+                    SectionHeading("Persetujuan lembur tim", R.drawable.team_approval)
                     Text("Hanya pengajuan anggota tim yang menjadi tanggung jawab Anda.", color = Muted)
                     if (mandorLoading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
                     mandorMessage?.let { Text(it, color = Muted) }
@@ -1616,6 +1558,8 @@ private fun HomeScreen(
                     }
                 }
                 8 -> {
+                    BrandHeader("SALDO & RIWAYAT CUTI")
+                    SectionHeading("Cuti tahunan saya", R.drawable.leave_request)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { leaveYear--; leaveSummary = null }) { Text("‹ Tahun") }
                         Text(leaveYear.toString(), color = Navy, fontWeight = FontWeight.Bold)
@@ -1660,63 +1604,54 @@ private fun HomeScreen(
                     }
                 }
                 else -> {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            // Foto master hasil pendaftaran wajah, ditampilkan vertikal 3:4.
+                    // Header halaman profil: BrandHeader hanya selebar kontennya agar tombol Keluar
+                    // tetap terlihat di sisi kanan, lalu jarak teratur ke kartu isi di bawahnya.
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        BrandHeader("PROFIL KARYAWAN", Modifier.weight(1f, fill = false))
+                        TextButton(onClick = onLogout) { Text("Keluar") }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    var showProfileQr by remember(emp.employeeId) { mutableStateOf(false) }
+                    Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 176.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             if (!privateMasterPhotoUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = privateMasterPhotoUrl,
-                                    contentDescription = "Foto profil ${emp.name}",
-                                    modifier = Modifier.width(108.dp).aspectRatio(3f / 4f).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)),
-                                    contentScale = ContentScale.Crop,
-                                    placeholder = painterResource(R.drawable.employee_profile),
-                                    error = painterResource(R.drawable.employee_profile)
-                                )
-                            } else {
-                                Surface(
-                                    modifier = Modifier.width(108.dp).aspectRatio(3f / 4f),
-                                    color = Teal,
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(emp.name.take(1).uppercase(), color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.headlineLarge)
-                                    }
-                                }
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f).heightIn(min = 144.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text(emp.name.ifBlank { "Nama karyawan" }, color = Navy, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2)
-                                IdCardField("Jabatan", emp.position)
-                                IdCardField("Posisi", emp.workArea)
-                                IdCardField("ID", emp.employeeId.ifBlank { "Belum diterbitkan" })
+                                AsyncImage(model = privateMasterPhotoUrl, contentDescription = "Foto profil ${emp.name}", modifier = Modifier.width(104.dp).height(140.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+                            } else Surface(modifier = Modifier.width(104.dp).height(140.dp), color = TealPale, shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { Box(contentAlignment = Alignment.Center) { FeatureArtwork(R.drawable.employee_profile, Modifier.size(74.dp), "Foto profil belum tersedia") } }
+                            Column(Modifier.weight(1f).heightIn(min = 140.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(emp.name, color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                ProfileField("Jabatan", emp.position)
+                                ProfileField("Posisi", emp.workArea.ifBlank { "—" })
+                                ProfileField("ID", emp.employeeId.ifBlank { "Belum diterbitkan" })
                                 Spacer(Modifier.weight(1f))
                                 if (emp.employeeId.isNotBlank()) {
                                     val qr = remember(emp.employeeId) { makeQrBitmap(emp.employeeId) }
-                                    qr?.let {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Bottom) {
-                                            Image(bitmap = it.asImageBitmap(), contentDescription = "Barcode QR ID karyawan", modifier = Modifier.size(88.dp))
-                                        }
-                                    }
-                                } else {
-                                    Text("Barcode tersedia setelah HR menerbitkan ID.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    qr?.let { Image(
+                                        bitmap = it.asImageBitmap(),
+                                        contentDescription = "Perbesar QR Code ID karyawan",
+                                        modifier = Modifier.size(76.dp).align(Alignment.End)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { showProfileQr = true }
+                                    ) }
                                 }
                             }
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
-                            HorizontalDivider()
-                            Text("DATA PRIBADI", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    if (showProfileQr && emp.employeeId.isNotBlank()) {
+                        val enlargedQr = remember(emp.employeeId) { makeQrBitmap(emp.employeeId) }
+                        Dialog(onDismissRequest = { showProfileQr = false }) {
+                            Surface(shape = RoundedCornerShape(24.dp), color = androidx.compose.ui.graphics.Color.White, modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text("QR Code Karyawan", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                    Text(emp.employeeId, color = Teal, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    enlargedQr?.let { Image(bitmap = it.asImageBitmap(), contentDescription = "QR Code ID karyawan ukuran besar", modifier = Modifier.fillMaxWidth().padding(8.dp).aspectRatio(1f)) }
+                                    Text("Ketuk tombol kembali atau di luar gambar untuk menutup.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = { showProfileQr = false }) { Text("Tutup", color = Teal) }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                    Text("DATA PRIBADI", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             ProfileField("Email", emp.email)
                             ProfileField("Telepon / WhatsApp", emp.phone)
                             ProfileField("NIK", if (emp.nik.length >= 8) "${emp.nik.take(4)}••••••••${emp.nik.takeLast(4)}" else emp.nik)
@@ -1780,6 +1715,7 @@ private fun HomeScreen(
             }
         }
     }
+    }
                     if (showAttendanceCorrection) {
                         AlertDialog(onDismissRequest = { showAttendanceCorrection = false },
                             title = { Text("Pengajuan Koreksi Absensi", color = Navy, fontWeight = FontWeight.Bold) },
@@ -1815,8 +1751,6 @@ private fun HomeScreen(
                     }
     if (showCalendar) AlertDialog(
         onDismissRequest = { showCalendar = false },
-        modifier = Modifier.fillMaxWidth(0.96f),
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
         title = { Text("Kalender Kehadiran", color = Navy, fontWeight = FontWeight.Bold) },
         text = {
             Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
@@ -1886,6 +1820,14 @@ private fun helpStatusLabel(status: String?): String = when (status) {
     }
     LaunchedEffect(Unit) { refresh() }
     Column(Modifier.fillMaxWidth().background(Warm).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = onBack) { Text("‹ Kembali") }
+                    FeatureArtwork(R.drawable.help_center, Modifier.size(44.dp), "Pusat bantuan")
+                    Column(Modifier.weight(1f)) {
+                        Text("PUSAT BANTUAN", color = Teal, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                        Text("Komunikasi dengan HR", color = Navy, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleLarge)
+                    }
+                }
                 error?.let { Text(it, color = androidx.compose.ui.graphics.Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) }
                 if (selected != null) {
                     TextButton(onClick = { selected = null; messages = emptyList(); reply = ""; refresh() }) { Text("‹ Kembali ke daftar") }
@@ -1982,13 +1924,6 @@ private fun helpStatusLabel(status: String?): String = when (status) {
             Text(value, color = Navy, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
             Text(label, color = Muted, style = MaterialTheme.typography.bodySmall)
         }
-    }
-}
-
-@Composable private fun IdCardField(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Top) {
-        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
-        Text(value.ifBlank { "—" }, color = Ink, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
     }
 }
 
@@ -2229,16 +2164,9 @@ private fun UnifiedRequestDialog(
         modifier = Modifier.fillMaxWidth(0.96f),
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = emp.name, onValueChange = {}, readOnly = true, label = { Text("Nama karyawan") }, modifier = Modifier.fillMaxWidth(),
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9),
-                    focusedContainerColor = androidx.compose.ui.graphics.Color.White
-                ))
+            OutlinedTextField(value = emp.name, onValueChange = {}, readOnly = true, label = { Text("Nama karyawan") }, modifier = Modifier.fillMaxWidth())
             Box {
-                OutlinedButton(
-                    onClick = { expanded = true }, modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9))
-                ) { Text("Jenis pengajuan: $category") }
+                OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) { Text("Jenis pengajuan: $category") }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                     categories.forEach { item ->
                         DropdownMenuItem(text = { Text(item) }, onClick = {
@@ -2250,10 +2178,7 @@ private fun UnifiedRequestDialog(
             }
             if (isCuti) {
                 Box {
-                    OutlinedButton(
-                        onClick = { leaveExpanded = true }, modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9))
-                    ) { Text("Pilih jenis cuti: $leaveType") }
+                    OutlinedButton(onClick = { leaveExpanded = true }, modifier = Modifier.fillMaxWidth()) { Text("Pilih jenis cuti: $leaveType") }
                     DropdownMenu(expanded = leaveExpanded, onDismissRequest = { leaveExpanded = false }) {
                         leaveTypes.forEach { jenis ->
                             DropdownMenuItem(text = { Text(jenis) }, onClick = {
@@ -2276,19 +2201,11 @@ private fun UnifiedRequestDialog(
             }
             OutlinedTextField(
                 value = startDate, onValueChange = {}, readOnly = true, label = { Text(if (isLate) "Tanggal kedatangan" else if (isTempOut) "Tanggal" else "Tanggal mulai") },
-                modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton({ chooseDate(startDate) { startDate = it; if (endDate < it) endDate = it } }) { Text("Kalender") } },
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9),
-                    focusedContainerColor = androidx.compose.ui.graphics.Color.White
-                )
+                modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton({ chooseDate(startDate) { startDate = it; if (endDate < it) endDate = it } }) { Text("Kalender") } }
             )
             if (!isLate && !isEarlyOut && !isTempOut) OutlinedTextField(
                 value = endDate, onValueChange = {}, readOnly = true, label = { Text("Tanggal sampai") },
-                modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton({ chooseDate(endDate) { endDate = it } }) { Text("Kalender") } },
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9),
-                    focusedContainerColor = androidx.compose.ui.graphics.Color.White
-                )
+                modifier = Modifier.fillMaxWidth(), trailingIcon = { TextButton({ chooseDate(endDate) { endDate = it } }) { Text("Kalender") } }
             )
             if (isLate) MaskedField(
                 value = requestedTime, onValueChange = { requestedTime = it }, mask = "##:##",
@@ -2309,11 +2226,7 @@ private fun UnifiedRequestDialog(
                 OutlinedTextField(
                     value = reason, onValueChange = { reason = it },
                     label = { Text(when { isCuti -> "Jelaskan alasan cuti (wajib)"; category == "Izin Pulang Lebih Cepat" -> "Alasan pulang lebih cepat"; else -> "Alasan" }) },
-                    minLines = 2, modifier = Modifier.fillMaxWidth(),
-                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9),
-                        focusedContainerColor = androidx.compose.ui.graphics.Color.White
-                    )
+                    minLines = 2, modifier = Modifier.fillMaxWidth()
                 )
                 if (isCutiLainnya) Text("Karena jenis cuti adalah Lainnya, potongan saldo akan ditentukan oleh HR pada aplikasi Desktop.", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
