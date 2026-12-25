@@ -61,10 +61,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.Timestamp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import com.google.firebase.firestore.DocumentSnapshot
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -859,7 +860,7 @@ private fun invitationLabel(emp: Employee): String {
     return "Diundang interview: $time, $note"
 }
 
-private fun formatLocalDateTime(timestamp: Ts?): String =
+private fun formatLocalDateTime(timestamp: Timestamp?): String =
     timestamp?.let { formatTimestamp(it.toDate().time) } ?: "belum ditentukan"
 
 private fun formatTimestamp(epochMillis: Long): String = try {
@@ -973,7 +974,7 @@ private fun HomeScreen(
     var showOvertime by remember { mutableStateOf(false) }
     var showCalendar by remember { mutableStateOf(false) }
 
-    // State untuk ketersediaan tim
+    // State untuk Ketersediaan Tim
     var showTeamAvailability by remember { mutableStateOf(false) }
     var teamAvailBusy by remember { mutableStateOf(false) }
     var teamAvailError by remember { mutableStateOf<String?>(null) }
@@ -981,15 +982,16 @@ private fun HomeScreen(
     var teamAvailStart by remember { mutableStateOf(LocalDate.now(Config.ZONE).toString()) }
     var teamAvailEnd by remember { mutableStateOf(LocalDate.now(Config.ZONE).toString()) }
 
-    // State untuk pengajuan perubahan data profil
+    // State untuk Edit Profil & Kontak Darurat
     var showEditPhone by remember { mutableStateOf(false) }
-    var editPhoneValue by remember { mutableStateOf("") }
+    var editPhoneValue by remember(emp.phone) { mutableStateOf(emp.phone) }
     var showEditAddress by remember { mutableStateOf(false) }
-    var editAddressValue by remember { mutableStateOf("") }
+    var editAddressValue by remember(emp.address) { mutableStateOf(emp.address) }
     var showEditEmergency by remember { mutableStateOf(false) }
-    var editEmergencyIndex by remember { mutableIntStateOf(-1) }
+    var editEmergencyIndex by remember { mutableIntStateOf(0) }
     var emergencyDraft by remember { mutableStateOf(EmergencyContact()) }
     var profileEditMessage by remember { mutableStateOf<String?>(null) }
+
     var overtimeReason by remember { mutableStateOf("") }
     val scheduleDate = LocalDate.now(Config.ZONE)
     val effectiveWorkEnd = WorkSchedule.endTime(scheduleDate, emp.workEnd, emp.shiftLabel)
