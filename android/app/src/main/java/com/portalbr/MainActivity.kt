@@ -989,6 +989,7 @@ private fun HomeScreen(
     var editEmergencyIndex by remember { mutableIntStateOf(-1) }
     var emergencyDraft by remember { mutableStateOf(EmergencyContact()) }
     var profileEditMessage by remember { mutableStateOf<String?>(null) }
+    var showProfileSent by remember { mutableStateOf(false) }
     var overtimeReason by remember { mutableStateOf("") }
     val scheduleDate = LocalDate.now(Config.ZONE)
     val effectiveWorkEnd = WorkSchedule.endTime(scheduleDate, emp.workEnd, emp.shiftLabel)
@@ -1404,15 +1405,6 @@ private fun HomeScreen(
                         }
                     }
                     OutlinedButton(onClick = { showAbsence = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Teal), border = androidx.compose.foundation.BorderStroke(1.dp, Teal)) { Text("PENGAJUAN IZIN", fontWeight = FontWeight.Bold) }
-                    OutlinedButton(onClick = {
-                        showTeamAvailability = true
-                        gpsScope.launch {
-                            teamAvailBusy = true; teamAvailError = null
-                            try { teamAvailabilityRows = Repo.teamAvailability(teamAvailStart, teamAvailEnd) }
-                            catch (e: Exception) { teamAvailError = e.message ?: "Gagal memuat ketersediaan tim"; teamAvailabilityRows = emptyList() }
-                            finally { teamAvailBusy = false }
-                        }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Ketersediaan Tim", fontWeight = FontWeight.SemiBold) }
                     if (inTs != null && outTs == null) {
                         Text("Anda belum absen pulang", color = androidx.compose.ui.graphics.Color(0xFF9A6700), fontWeight = FontWeight.Bold,
                             modifier = Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Color(0xFFFFF7E8), androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).padding(12.dp))
@@ -1700,6 +1692,15 @@ private fun HomeScreen(
                 }
                 7 -> {
                     Text("Hanya pengajuan anggota tim yang menjadi tanggung jawab Anda.", color = Muted)
+                    OutlinedButton(onClick = {
+                        showTeamAvailability = true
+                        gpsScope.launch {
+                            teamAvailBusy = true; teamAvailError = null
+                            try { teamAvailabilityRows = Repo.teamAvailability(teamAvailStart, teamAvailEnd) }
+                            catch (e: Exception) { teamAvailError = e.message ?: "Gagal memuat ketersediaan tim"; teamAvailabilityRows = emptyList() }
+                            finally { teamAvailBusy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Ketersediaan Tim", fontWeight = FontWeight.SemiBold) }
                     if (mandorLoading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
                     mandorMessage?.let { Text(it, color = Muted) }
                     if (!mandorLoading && mandorRows.isEmpty()) Text("Tidak ada pengajuan lembur yang menunggu persetujuan.", color = Muted)
@@ -1827,12 +1828,12 @@ private fun HomeScreen(
                             ProfileFieldEditable(
                                 label = "Telepon / WhatsApp",
                                 value = emp.phone,
-                                onEdit = { showEditPhone = true }
+                                onEdit = { profileEditMessage = null; editPhoneValue = emp.phone; showEditPhone = true }
                             )
                             ProfileFieldEditable(
                                 label = "Alamat",
                                 value = emp.address,
-                                onEdit = { showEditAddress = true }
+                                onEdit = { profileEditMessage = null; editAddressValue = emp.address; showEditAddress = true }
                             )
                             ProfileField("NIK", if (emp.nik.length >= 8) "${emp.nik.take(4)}••••••••${emp.nik.takeLast(4)}" else emp.nik)
                             ProfileField("Tempat, tanggal lahir", listOf(emp.birthPlace, emp.birthDate).filter { it.isNotBlank() }.joinToString(", "))
@@ -1847,6 +1848,7 @@ private fun HomeScreen(
                                         Column(Modifier.weight(1f)) {
                                             Text(c.name.ifBlank { "—" }, color = Navy, fontWeight = FontWeight.Bold)
                                             Text("${c.relation} · ${c.phone}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                            if (c.address.isNotBlank()) Text(c.address, color = Muted, style = MaterialTheme.typography.bodySmall)
                                         }
                                         TextButton(onClick = { editEmergencyIndex = i; emergencyDraft = c; showEditEmergency = true }) { Text("Ubah") }
                                     }
@@ -1858,22 +1860,6 @@ private fun HomeScreen(
                                     emergencyDraft = EmergencyContact()
                                     showEditEmergency = true
                                 }, modifier = Modifier.fillMaxWidth()) { Text("+ Tambah kontak darurat") }
-                            }
-                            ProfileField("Alamat", emp.address)
-                            HorizontalDivider()
-                            Text("INFORMASI KEPEGAWAIAN", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                            ProfileField("ID karyawan", emp.employeeId)
-                            ProfileField("Jabatan", emp.position)
-                            ProfileField("Bagian / posisi pekerjaan", emp.workArea)
-                            ProfileField("Status", employeeStatusLabel(emp.status))
-                            ProfileField("Tanggal mulai bekerja", employeeDateLabel(emp.joinDate))
-                            ProfileField("Tanggal registrasi akun", employeeDateLabel(emp.registeredAt))
-                            ProfileField("Masa kerja", employeeTenure(emp.joinDate))
-                            ProfileField("Jadwal kerja", "${effectiveWorkStart} – ${effectiveWorkEnd} WIB")
-                            ProfileField("Koordinator", if (emp.isCoordinator) "Ya" else "Tidak")
-                            if (emp.lifecycleReason.isNotBlank()) {
-                                ProfileField("Alasan status terakhir", emp.lifecycleReason)
-                                ProfileField("Tanggal berlaku status", employeeDateLabel(emp.lifecycleEffectiveDate))
                             }
                             HorizontalDivider()
                             Text("RIWAYAT PERUBAHAN STATUS", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -1979,6 +1965,8 @@ private fun HomeScreen(
     if (showEditPhone) {
         AlertDialog(
             onDismissRequest = { showEditPhone = false },
+            modifier = Modifier.fillMaxWidth(0.96f),
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
             title = { Text("Ubah nomor telepon", color = Navy, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1997,13 +1985,13 @@ private fun HomeScreen(
                     gpsScope.launch {
                         try {
                             Repo.requestProfileChange("phone", editPhoneValue.trim())
-                            profileEditMessage = "Pengajuan perubahan telepon dikirim ke HR."
+                            showProfileSent = true
                             showEditPhone = false
                         } catch (e: Exception) {
                             profileEditMessage = e.message ?: "Gagal mengirim pengajuan."
                         }
                     }
-                }, enabled = editPhoneValue.trim().length >= 8) { Text("Kirim ke HR") }
+                }, enabled = editPhoneValue.trim().length >= 8) { Text("Perbarui") }
             },
             dismissButton = { TextButton({ showEditPhone = false }) { Text("Batal") } }
         )
@@ -2011,6 +1999,8 @@ private fun HomeScreen(
     if (showEditAddress) {
         AlertDialog(
             onDismissRequest = { showEditAddress = false },
+            modifier = Modifier.fillMaxWidth(0.96f),
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
             title = { Text("Ubah alamat", color = Navy, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2020,6 +2010,7 @@ private fun HomeScreen(
                         label = { Text("Alamat") },
                         minLines = 3, modifier = Modifier.fillMaxWidth()
                     )
+                    profileEditMessage?.let { Text(it, color = Teal, style = MaterialTheme.typography.bodySmall) }
                     Text("Perubahan dikirim ke HR untuk disetujui sebelum mengganti data profil.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
             },
@@ -2028,13 +2019,13 @@ private fun HomeScreen(
                     gpsScope.launch {
                         try {
                             Repo.requestProfileChange("address", editAddressValue.trim())
-                            profileEditMessage = "Pengajuan perubahan alamat dikirim ke HR."
+                            showProfileSent = true
                             showEditAddress = false
                         } catch (e: Exception) {
                             profileEditMessage = e.message ?: "Gagal mengirim pengajuan."
                         }
                     }
-                }, enabled = editAddressValue.trim().length >= 5) { Text("Kirim ke HR") }
+                }, enabled = editAddressValue.trim().length >= 5) { Text("Perbarui") }
             },
             dismissButton = { TextButton({ showEditAddress = false }) { Text("Batal") } }
         )
@@ -2044,11 +2035,14 @@ private fun HomeScreen(
         var relExpanded by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showEditEmergency = false },
+            modifier = Modifier.fillMaxWidth(0.96f),
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
             title = { Text(if (editEmergencyIndex < emp.emergencyContacts.size) "Ubah kontak darurat" else "Tambah kontak darurat", color = Navy, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = emergencyDraft.name, onValueChange = { emergencyDraft = emergencyDraft.copy(name = NameFmt.title(it)) }, label = { Text("Nama") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = emergencyDraft.phone, onValueChange = { emergencyDraft = emergencyDraft.copy(phone = it.filter { c -> c.isDigit() || c == '+' }.take(16)) }, label = { Text("Nomor telepon") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = emergencyDraft.address, onValueChange = { emergencyDraft = emergencyDraft.copy(address = it.uppercase().take(200)) }, label = { Text("Alamat kontak darurat") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                     Box {
                         OutlinedButton(onClick = { relExpanded = true }, modifier = Modifier.fillMaxWidth()) {
                             Text("Hubungan: ${emergencyDraft.relation.ifBlank { "<pilih satu>" }}")
@@ -2066,7 +2060,7 @@ private fun HomeScreen(
                     gpsScope.launch {
                         try {
                             val list = emp.emergencyContacts.toMutableList()
-                            val entry = emergencyDraft.copy(name = emergencyDraft.name.trim(), phone = emergencyDraft.phone.trim(), relation = emergencyDraft.relation.trim())
+                            val entry = emergencyDraft.copy(name = emergencyDraft.name.trim(), phone = emergencyDraft.phone.trim(), relation = emergencyDraft.relation.trim(), address = emergencyDraft.address.trim())
                             if (editEmergencyIndex in list.indices) list[editEmergencyIndex] = entry
                             else if (list.size < 3) list.add(entry)
                             Repo.saveEmergencyContacts(list)
@@ -2098,9 +2092,11 @@ private fun HomeScreen(
             }
         )
     }
-    profileEditMessage?.let {
-        // lightweight inline notice near profile
-    }
+    if (showProfileSent) AlertDialog(
+        onDismissRequest = { showProfileSent = false },
+        text = { Text("Pembaruan data dikirim untuk ditinjau") },
+        confirmButton = { TextButton({ showProfileSent = false }) { Text("OK") } }
+    )
         ProfileLightboxDialogs(
         photoUrl = privateMasterPhotoUrl,
         showPhoto = expandedProfilePhoto,
@@ -2598,6 +2594,8 @@ private fun UnifiedRequestDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.fillMaxWidth(0.96f),
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
         title = { Text("Pengajuan Izin / Cuti", color = Navy, fontWeight = FontWeight.Bold) },
         text = {
             Column(

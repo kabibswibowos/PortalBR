@@ -255,7 +255,7 @@ object Repo {
     suspend fun saveEmergencyContacts(contacts: List<EmergencyContact>) {
         val arr = JSONArray()
         contacts.take(3).forEach { c ->
-            arr.put(JSONObject().put("name", c.name.trim()).put("phone", c.phone.trim()).put("relation", c.relation.trim()))
+            arr.put(JSONObject().put("name", c.name.trim()).put("phone", c.phone.trim()).put("relation", c.relation.trim()).put("address", c.address.trim()))
         }
         Api.call("simpan_kontak_darurat", JSONObject().put("emergencyContacts", arr))
     }

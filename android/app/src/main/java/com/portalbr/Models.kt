@@ -103,7 +103,7 @@ data class Employee(
                 workDays = ((d.get("workDays") ?: d.get("workingDays")) as? List<*>)?.mapNotNull { (it as? Number)?.toInt()?.takeIf { n -> n in 1..7 } }?.distinct()?.sorted() ?: emptyList(),
                 shiftLabel = WorkSchedule.normalizeLabel(d.getString("shiftLabel") ?: d.getString("jadwal") ?: d.getString("shift") ?: d.getString("scheduleType")),
                 deviceId = d.getString("deviceId") ?: "",
-                employeeId = d.getString("employeeId") ?: "",
+                employeeId = d.get("employeeId")?.toString().orEmpty(),
                 masterPhoto = d.getString("masterPhoto") ?: "",
                 interviewAt = d.getTimestamp("interviewAt"),
                 interviewNote = d.getString("interviewNote") ?: "",
@@ -148,7 +148,7 @@ data class Employee(
                 val phone = m["phone"]?.toString().orEmpty()
                 val relation = m["relation"]?.toString().orEmpty()
                 if (name.isBlank() && phone.isBlank()) null
-                else EmergencyContact(name = name, phone = phone, relation = relation)
+                else EmergencyContact(name = name, phone = phone, relation = relation, address = m["address"]?.toString().orEmpty())
             }.take(3)
         }
     }
@@ -159,7 +159,8 @@ data class Employee(
 data class EmergencyContact(
     val name: String = "",
     val phone: String = "",
-    val relation: String = ""   // Orang Tua / Pasangan / Saudara / Teman / Lainnya
+    val relation: String = "",  // Orang Tua / Pasangan / Saudara / Teman / Lainnya
+    val address: String = ""
 )
 
 data class DayRecord(val date: String, val inTime: String?, val outTime: String?, val lateMinutes: Int)
