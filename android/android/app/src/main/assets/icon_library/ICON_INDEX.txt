@@ -1,0 +1,36 @@
+Portal BR - Icon library
+All 32 illustrations supplied by the user are retained as optimized 512px WebP assets in res/drawable-nodpi. Icons not currently used in the UI are intentionally retained for future use.
+
+01. 1798106215351.png -> res/drawable-nodpi/camera_face_scan.webp
+02. 1798106214799.png -> res/drawable-nodpi/office_wifi.webp
+03. 1798106214707.png -> res/drawable-nodpi/attendance_verified.webp
+04. 1798106213995.png -> res/drawable-nodpi/announcement.webp
+05. 1798106213248.png -> res/drawable-nodpi/attendance_clock.webp
+06. 1798106213183.png -> res/drawable-nodpi/security_warning.webp
+07. 1798106213112.png -> res/drawable-nodpi/sign_out_door.webp
+08. 1798106212894.png -> res/drawable-nodpi/data_sync.webp
+09. 1798106212408.png -> res/drawable-nodpi/report_export.webp
+10. 1798105948704.png -> res/drawable-nodpi/message_sent.webp
+11. 1798105947652.png -> res/drawable-nodpi/schedule_adjust.webp
+12. 1798105947419.png -> res/drawable-nodpi/payroll_document.webp
+13. 1798105939383.png -> res/drawable-nodpi/qr_verification.webp
+14. 1798105932209.png -> res/drawable-nodpi/location_map.webp
+15. 1798105778019.png -> res/drawable-nodpi/employee_profile.webp
+    (v1.4.29: gambar kartu ID diganti siluet orang sesuai permintaan; dipakai di menu bawah "Profil" dan menu samping "Profil Saya")
+16. 1798105777936.png -> res/drawable-nodpi/attendance_history.webp
+17. 1798105777368.png -> res/drawable-nodpi/overtime_clock.webp
+18. 1798105777029.png -> res/drawable-nodpi/leave_request.webp
+19. 1798105776523.png -> res/drawable-nodpi/help_center.webp
+20. 1798105772536.png -> res/drawable-nodpi/holiday_calendar.webp
+21. 1798105768580.png -> res/drawable-nodpi/team_approval.webp
+22. 1798105761255.png -> res/drawable-nodpi/employee_badge.webp
+23. 1798105754037.png -> res/drawable-nodpi/face_verification.webp
+24. 1798105748684.png -> res/drawable-nodpi/attendance_review.webp
+25. 1798105541680.png -> res/drawable-nodpi/inbox_messages.webp
+26. 1798105540447.png -> res/drawable-nodpi/hourglass.webp
+27. 1798105532463.png -> res/drawable-nodpi/calendar_schedule.webp
+28. 1798105507538.png -> res/drawable-nodpi/exit_door.webp
+29. 1798105413338.png -> res/drawable-nodpi/chat_messages.webp
+30. 1798105261841.png -> res/drawable-nodpi/app_overtime.webp
+31. 1798105225381.png -> res/drawable-nodpi/notification_bell.webp
+32. 1798105209694.png -> res/drawable-nodpi/home_house.webp
