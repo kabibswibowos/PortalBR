@@ -78,9 +78,6 @@ dependencies {
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 
-    // Security (EncryptedSharedPreferences / MasterKey)
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
-
     // Jetpack Compose
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.material3:material3")
@@ -122,4 +119,3 @@ dependencies {
     // Image loading
     implementation("io.coil-kt:coil-compose:2.7.0")
 }
-```[span_0](start_span)[span_0](end_span)
