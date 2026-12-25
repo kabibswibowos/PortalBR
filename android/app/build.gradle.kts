@@ -66,6 +66,8 @@ android {
 }
 
 dependencies {
+    // AndroidX Security: MasterKey dan EncryptedSharedPreferences (Credential.kt)
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
     // Firebase Cloud Messaging (Firebase hanya sebagai kanal push)
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging")
