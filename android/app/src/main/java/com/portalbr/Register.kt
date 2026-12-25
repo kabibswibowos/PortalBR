@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -167,8 +168,14 @@ internal fun RegisterForm(
                 Button(
                     { takePhoto() }, enabled = !ktpBusy, modifier = Modifier.weight(1f).height(48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Teal), shape = RoundedCornerShape(12.dp)
-                ) { Text(if (ktp == null) "Foto KTP" else "Foto ulang", fontWeight = FontWeight.Bold) }
+                ) {
+                    Icon(painterResource(R.drawable.ic_camera), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (ktp == null) "Foto KTP" else "Foto ulang", fontWeight = FontWeight.Bold)
+                }
                 OutlinedButton({ gallery.launch("image/*") }, enabled = !ktpBusy, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(12.dp)) {
+                    Icon(painterResource(R.drawable.ic_gallery), contentDescription = null, modifier = Modifier.size(18.dp), tint = Navy)
+                    Spacer(Modifier.width(6.dp))
                     Text("Pilih dari galeri", color = Navy)
                 }
             }

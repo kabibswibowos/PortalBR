@@ -1022,6 +1022,33 @@ private fun HomeScreen(
     var noticeFilter by remember { mutableStateOf("Semua") }
     fun noticeId(n: Map<String, Any?>): String = (n["id"] ?: n["\u0024id"] ?: "${n["waktu"]}|${n["judul"]}").toString()
     val unreadNoticeCount = notices.count { it["read"] != true }
+    // Popup pemberitahuan saat aplikasi dibuka: pesan belum dibaca ditampilkan
+    // sekali per ID (penanda disimpan lokal di perangkat, bukan kolom server),
+    // dengan tombol Tutup, tertutup saat klik di luar, dan dapat diperluas
+    // menampilkan seluruh pesan bila jumlah pesan lebih dari satu.
+    var noticePopup by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
+    var showNoticePopup by remember { mutableStateOf(false) }
+    var noticePopupExpanded by remember { mutableStateOf(false) }
+    fun popupIdsTersimpan(): MutableSet<String> =
+        ctx.getSharedPreferences("popup_pemberitahuan", Context.MODE_PRIVATE).getStringSet("shown_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
+    fun tandaiPopupTampil(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val sp = ctx.getSharedPreferences("popup_pemberitahuan", Context.MODE_PRIVATE)
+        val gabung = (sp.getStringSet("shown_ids", emptySet()) ?: emptySet()) + ids.toSet()
+        val trim = if (gabung.size > 500) gabung.toList().takeLast(400).toSet() else gabung
+        sp.edit().putStringSet("shown_ids", trim).apply()
+    }
+    LaunchedEffect(notices) {
+        if (notices.isNotEmpty() && !showNoticePopup) {
+            val sudah = popupIdsTersimpan()
+            val baru = notices.filter { it["read"] != true && noticeId(it) !in sudah }
+            if (baru.isNotEmpty()) {
+                noticePopup = baru
+                noticePopupExpanded = false
+                showNoticePopup = true
+            }
+        }
+    }
     var gpsBusy by remember { mutableStateOf(false) }
     var gpsDragX by remember { mutableFloatStateOf(0f) }
     var gpsDragY by remember { mutableFloatStateOf(0f) }
@@ -1158,9 +1185,9 @@ private fun HomeScreen(
                 }
                 HorizontalDivider(color = Line)
                 val menuItems = buildList {
-                    add(Triple(0, R.drawable.home_house, "Beranda")); add(Triple(3, R.drawable.notification_bell, "Notifikasi")); add(Triple(1, R.drawable.attendance_history, "Riwayat Absensi"))
+                    add(Triple(0, R.drawable.home_house, "Beranda")); add(Triple(3, R.drawable.notification_bell, "Pemberitahuan")); add(Triple(1, R.drawable.attendance_history, "Riwayat Absensi"))
                     if (emp.isCoordinator) add(Triple(7, R.drawable.team_approval, "Persetujuan Lembur Tim"))
-                    add(Triple(8, R.drawable.leave_request, "Saldo & Riwayat Cuti")); add(Triple(4, R.drawable.employee_profile, "Profil Saya")); add(Triple(6, R.drawable.schedule_adjust, "Pengaturan"))
+                    add(Triple(8, R.drawable.leave_request, "Saldo & Riwayat Cuti")); add(Triple(4, R.drawable.employee_profile, "Profil Saya")); add(Triple(6, R.drawable.ic_settings_gear, "Pengaturan"))
                 }
                 menuItems.forEach { (tab, artwork, label) ->
                     NavigationDrawerItem(
@@ -1219,7 +1246,7 @@ private fun HomeScreen(
                 NavigationBarItem(selected = selectedTab == 3, onClick = { navigateToTab(3) },
                     icon = {
                         Box {
-                            FeatureArtwork(R.drawable.notification_bell, Modifier.size(26.dp), "Notifikasi")
+                            FeatureArtwork(R.drawable.notification_bell, Modifier.size(26.dp), "Pemberitahuan")
                             if (unreadNoticeCount > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-7).dp)
                                 .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
                                 .background(androidx.compose.ui.graphics.Color(0xFFD92D20), androidx.compose.foundation.shape.CircleShape)
@@ -1227,7 +1254,7 @@ private fun HomeScreen(
                                 Text(if (unreadNoticeCount > 99) "99+" else unreadNoticeCount.toString(), color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             }
                         }
-                    }, label = { Text("Notifikasi") })
+                    }, label = { Text("Pemberitahuan") })
                 // Tombol ABSEN adalah item ketiga pada menu bawah, bukan tombol di konten Beranda.
                 NavigationBarItem(selected = false, enabled = outTs == null && !clockOutLocked,
                     onClick = { if (inTs == null) onIn() else onOut() },
@@ -1249,10 +1276,6 @@ private fun HomeScreen(
         Column(Modifier.fillMaxSize().background(Warm).nestedScroll(pullRefreshConnection).verticalScroll(contentScrollState)
             .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = inset.calculateBottomPadding() + if (selectedTab == 0) 90.dp else 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (pullDistance > 0f) {
-                Text(if (pullDistance >= pullThresholdPx) "Lepaskan untuk memperbarui" else "Tarik ke bawah untuk memperbarui…",
-                    color = Teal, style = MaterialTheme.typography.labelMedium, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            }
             if (selectedTab != 0) {
                 val pageTitle = when (selectedTab) {
                     1 -> "Riwayat absensi"
@@ -1270,7 +1293,7 @@ private fun HomeScreen(
                     2 -> R.drawable.attendance_clock
                     3 -> R.drawable.notification_bell
                     4 -> R.drawable.employee_profile
-                    6 -> R.drawable.schedule_adjust
+                    6 -> R.drawable.ic_settings_gear
                     7 -> R.drawable.team_approval
                     8 -> R.drawable.leave_request
                     9 -> R.drawable.help_center
@@ -1703,7 +1726,7 @@ private fun HomeScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(10.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.Top
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             // Foto master hasil pendaftaran wajah, ditampilkan vertikal 3:4.
                             if (!privateMasterPhotoUrl.isNullOrBlank()) {
@@ -1774,27 +1797,6 @@ private fun HomeScreen(
                                 ProfileField("Tanggal berlaku status", employeeDateLabel(emp.lifecycleEffectiveDate))
                             }
                             HorizontalDivider()
-                            Text("PENDIDIKAN TERAKHIR", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                            ProfileField("Jenjang", emp.education["level"]?.toString().orEmpty())
-                            ProfileField("Sekolah", emp.education["schoolName"]?.toString().orEmpty())
-                            ProfileField("Kota", emp.education["schoolCity"]?.toString().orEmpty())
-                            ProfileField("Tahun lulus", emp.education["graduationYear"]?.toString().orEmpty())
-                            HorizontalDivider()
-                            Text("PENGALAMAN KERJA SEBELUM BELGINDO", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                            if (emp.previousWorkHistory.isEmpty()) Text("Belum ada pengalaman kerja sebelumnya yang dicatat.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                            emp.previousWorkHistory.forEachIndexed { index, work ->
-                                Card(colors = CardDefaults.cardColors(containerColor = Warm), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
-                                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("Pengalaman ${index + 1}", color = Navy, fontWeight = FontWeight.Bold)
-                                        ProfileField("Perusahaan", work["company"]?.toString().orEmpty())
-                                        ProfileField("Jabatan", work["position"]?.toString().orEmpty())
-                                        ProfileField("Lama bekerja", work["duration"]?.toString().orEmpty())
-                                        ProfileField("Tahun keluar", work["exitYear"]?.toString().orEmpty())
-                                        ProfileField("Alasan keluar", work["reason"]?.toString().orEmpty())
-                                    }
-                                }
-                            }
-                            HorizontalDivider()
                             Text("RIWAYAT PERUBAHAN STATUS", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             employmentHistoryMessage?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
                             employmentHistory.forEach { item ->
@@ -1808,6 +1810,13 @@ private fun HomeScreen(
                                     }
                                 }
                             }
+                            HorizontalDivider()
+                            Text(
+                                "Hubungi HR jika terdapat data yang belum sesuai untuk diubah.",
+                                color = Muted, style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
                         }
                     }
                 }
@@ -1890,6 +1899,48 @@ private fun HomeScreen(
             } },
             confirmButton = { TextButton(onClick = { selectedNotice = null }) { Text("Tutup") } })
     }
+    if (showNoticePopup) AlertDialog(
+        onDismissRequest = { showNoticePopup = false; tandaiPopupTampil(noticePopup.map { noticeId(it) }) },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FeatureArtwork(R.drawable.notification_bell, Modifier.size(26.dp), "Pemberitahuan")
+                Text("Pemberitahuan", color = Navy, fontWeight = FontWeight.Bold)
+                if (noticePopup.size > 1) Surface(color = Teal, shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)) {
+                    Text(noticePopup.size.toString(), color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                }
+            }
+        },
+        text = {
+            if (!noticePopupExpanded) {
+                Column(Modifier.clickable(enabled = noticePopup.size > 1) { noticePopupExpanded = true }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val pertama = noticePopup.first()
+                    Text(pertama["judul"].toString().ifBlank { "Pemberitahuan" }, color = Navy, fontWeight = FontWeight.Bold)
+                    Text(pertama["waktu"].toString().take(16).replace("T", " · "), color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text(pertama["isi"].toString(), color = Ink)
+                    if (noticePopup.size > 1) {
+                        HorizontalDivider()
+                        Text("+${noticePopup.size - 1} pemberitahuan lainnya · ketuk untuk melihat semua", color = Teal, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    noticePopup.forEach { n ->
+                        Surface(color = Warm, shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(n["judul"].toString().ifBlank { "Pemberitahuan" }, color = Navy, fontWeight = FontWeight.Bold)
+                                Text(n["waktu"].toString().take(16).replace("T", " · "), color = Muted, style = MaterialTheme.typography.bodySmall)
+                                n["kategori"]?.toString()?.takeIf { k -> k.isNotBlank() && k != "umum" }?.let { k ->
+                                    Text("Kategori: $k", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                }
+                                Text(n["isi"].toString(), color = Ink, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showNoticePopup = false; tandaiPopupTampil(noticePopup.map { noticeId(it) }) }) { Text("Tutup") } }
+    )
 }
 
 @Composable
@@ -2384,8 +2435,16 @@ private fun UnifiedRequestDialog(
             Text("Foto pendukung dokumen (opsional, maks. 2 MB)", color = Ink, style = MaterialTheme.typography.labelLarge)
             Text(photoLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ picker.launch("image/*") }) { Text("Galeri") }
-                OutlinedButton({ takePhoto() }) { Text("Kamera") }
+                OutlinedButton({ picker.launch("image/*") }) {
+                    Icon(painterResource(R.drawable.ic_gallery), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Galeri")
+                }
+                OutlinedButton({ takePhoto() }) {
+                    Icon(painterResource(R.drawable.ic_camera), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Kamera")
+                }
                 if (photo != null) TextButton({ photo = null; photoLabel = "Belum ada foto (opsional)" }) { Text("Hapus foto") }
             }
         } },
