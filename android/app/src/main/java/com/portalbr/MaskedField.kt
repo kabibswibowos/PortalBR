@@ -57,6 +57,10 @@ internal fun MaskedField(
         },
         label = { Text(label) }, placeholder = { if (placeholder.isNotEmpty()) Text(placeholder) },
         modifier = modifier, singleLine = true, trailingIcon = trailingIcon, isError = isError,
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            unfocusedContainerColor = androidx.compose.ui.graphics.Color(0xFFF1F5F9),
+            focusedContainerColor = androidx.compose.ui.graphics.Color.White
+        ),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(12.dp)
     )
 }
