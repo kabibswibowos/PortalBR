@@ -61,11 +61,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentSnapshot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentSnapshot
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -973,6 +973,24 @@ private fun HomeScreen(
     var showAbsence by remember { mutableStateOf(false) }
     var showOvertime by remember { mutableStateOf(false) }
     var showCalendar by remember { mutableStateOf(false) }
+
+    // State untuk ketersediaan tim
+    var showTeamAvailability by remember { mutableStateOf(false) }
+    var teamAvailBusy by remember { mutableStateOf(false) }
+    var teamAvailError by remember { mutableStateOf<String?>(null) }
+    var teamAvailabilityRows by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
+    var teamAvailStart by remember { mutableStateOf(LocalDate.now(Config.ZONE).toString()) }
+    var teamAvailEnd by remember { mutableStateOf(LocalDate.now(Config.ZONE).toString()) }
+
+    // State untuk pengajuan perubahan data profil
+    var showEditPhone by remember { mutableStateOf(false) }
+    var editPhoneValue by remember { mutableStateOf("") }
+    var showEditAddress by remember { mutableStateOf(false) }
+    var editAddressValue by remember { mutableStateOf("") }
+    var showEditEmergency by remember { mutableStateOf(false) }
+    var editEmergencyIndex by remember { mutableIntStateOf(-1) }
+    var emergencyDraft by remember { mutableStateOf(EmergencyContact()) }
+    var profileEditMessage by remember { mutableStateOf<String?>(null) }
     var overtimeReason by remember { mutableStateOf("") }
     val scheduleDate = LocalDate.now(Config.ZONE)
     val effectiveWorkEnd = WorkSchedule.endTime(scheduleDate, emp.workEnd, emp.shiftLabel)
