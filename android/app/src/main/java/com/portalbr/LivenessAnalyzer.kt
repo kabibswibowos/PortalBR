@@ -14,7 +14,9 @@ class CaptureResult(
     val embeddings: List<FloatArray>,
     val spoofScore: Float,
     val startSimilarity: Float,
-    val luma: Float
+    val luma: Float,
+    /** Potongan wajah (JPEG Base64) untuk diperiksa ulang oleh server. */
+    val faceCrop: String
 )
 
 /**
@@ -43,6 +45,7 @@ class LivenessAnalyzer(
     @Volatile private var finished = false
     private var startEmb: FloatArray? = null
     private var firstPhoto: Bitmap? = null
+    private var firstCropJpeg: String = ""
     private var lastSampleAt = 0L
     private val embs = mutableListOf<FloatArray>()
     private val spoofs = mutableListOf<Float>()
@@ -153,7 +156,12 @@ class LivenessAnalyzer(
             val spoof = engine.spoofScore(crop)
             val embedding = engine.embed(crop)
             val retained = firstPhoto == null
-            if (retained) firstPhoto = bmp
+            if (retained) {
+                firstPhoto = bmp
+                val out = java.io.ByteArrayOutputStream()
+                crop.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                firstCropJpeg = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+            }
             spoofs += spoof
             embs += embedding
             lumaSum += luma
@@ -164,7 +172,8 @@ class LivenessAnalyzer(
                     embeddings = embs.toList(),
                     spoofScore = spoofs.average().toFloat(),
                     startSimilarity = FaceEngine.cosine(startEmb!!, embs[0]),
-                    luma = lumaSum / embs.size
+                    luma = lumaSum / embs.size,
+                    faceCrop = firstCropJpeg
                 ))
             }
             return retained

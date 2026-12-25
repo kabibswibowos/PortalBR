@@ -205,7 +205,7 @@ object Repo {
     suspend fun submitAttendance(
         type: String, emp: Employee, lat: Double, lng: Double, accuracy: Double, locationAgeMs: Long,
         locationTimeMillis: Long, faceScore: Double, spoofScore: Double, startSimilarity: Double,
-        deviceId: String, photoJpeg: ByteArray
+        deviceId: String, photoJpeg: ByteArray, faceCrop: String
     ): Timestamp {
         require(type == "checkIn" || type == "checkOut") { "Jenis absensi tidak valid." }
         require(photoJpeg.isNotEmpty() && photoJpeg.size <= 2 * 1024 * 1024) { "Ukuran foto absensi tidak valid atau terlalu besar." }
@@ -215,6 +215,7 @@ object Repo {
             .put("faceScore", faceScore).put("spoofScore", spoofScore).put("startSimilarity", startSimilarity)
             .put("deviceId", deviceId).put("clientTime", System.currentTimeMillis())
             .put("photoBase64", Base64.encodeToString(photoJpeg, Base64.NO_WRAP))
+            .put("faceCropBase64", faceCrop)
         val res = Api.call("absen", body)
         val ts = parseTs(res.optLong("timestampMillis").takeIf { it > 0 })
             ?: throw ApiError("Server tidak mengembalikan waktu absensi yang valid.")

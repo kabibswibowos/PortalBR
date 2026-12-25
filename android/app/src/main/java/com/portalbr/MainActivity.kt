@@ -99,7 +99,9 @@ class MainActivity : ComponentActivity() {
                     background = Warm, onBackground = Ink,
                     surface = androidx.compose.ui.graphics.Color.White, onSurface = Ink,
                     surfaceVariant = androidx.compose.ui.graphics.Color(0xFFEDF3F6),
-                    onSurfaceVariant = Muted, outline = Line
+                    onSurfaceVariant = Muted, outline = Line,
+                    surfaceContainerLowest = androidx.compose.ui.graphics.Color.White, surfaceContainerLow = Warm, surfaceContainer = androidx.compose.ui.graphics.Color.White,
+                    surfaceContainerHigh = Warm, surfaceContainerHighest = androidx.compose.ui.graphics.Color.White, surfaceTint = Teal
                 ),
                 shapes = Shapes(
                     small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
@@ -447,7 +449,8 @@ private fun AppRoot(activity: Activity) {
                 spoofScore = r.spoofScore.toDouble(),
                 startSimilarity = r.startSimilarity.toDouble(),
                 deviceId = androidId(),
-                photoJpeg = jpeg
+                photoJpeg = jpeg,
+                faceCrop = r.faceCrop
             )
             pendingLoc = null
             Reminders.markDone(ctx, type)
@@ -1855,7 +1858,7 @@ private fun HomeScreen(
         onDismissRequest = { showCalendar = false },
         modifier = Modifier.fillMaxWidth(0.96f),
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-        title = { Text("Kalender Kehadiran", color = Navy, fontWeight = FontWeight.Bold) },
+        title = { Text("Kalender ${calendarMonth.year}", color = Navy, fontWeight = FontWeight.Bold) },
         text = {
             Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
                 EmployeeMonthlyCalendar(
@@ -2154,8 +2157,8 @@ private fun EmployeeMonthlyCalendar(
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
-                    Text("KALENDER KEHADIRAN", color = Teal, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Text(monthName.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale("id", "ID")) else it.toString() }, color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("Hari ini: " + today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale("id", "ID"))), color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onPreviousMonth, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("‹", color = Navy, style = MaterialTheme.typography.headlineSmall) }
@@ -2176,14 +2179,11 @@ private fun EmployeeMonthlyCalendar(
                         val isSelected = date == selectedDate
                         val isToday = date == today
                         val isOff = date != null && (date.dayOfWeek == java.time.DayOfWeek.SUNDAY || (emp.workDays.isNotEmpty() && date.dayOfWeek.value !in emp.workDays))
-                        val bg = when {
-                            isSelected -> Teal.copy(alpha = 0.15f)
-                            isToday -> androidx.compose.ui.graphics.Color(0xFFEAF2FF)
-                            else -> androidx.compose.ui.graphics.Color.Transparent
-                        }
+                        val bg = if (isSelected) Teal else androidx.compose.ui.graphics.Color.Transparent
                         Column(
                             Modifier.weight(1f).height(48.dp)
                                 .background(bg, androidx.compose.foundation.shape.RoundedCornerShape(9.dp))
+                                .then(if (isToday && !isSelected) Modifier.border(1.5.dp, Teal, androidx.compose.foundation.shape.RoundedCornerShape(9.dp)) else Modifier)
                                 .then(if (date != null) Modifier.clickable { onSelectDate(date) } else Modifier)
                                 .padding(vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -2191,6 +2191,7 @@ private fun EmployeeMonthlyCalendar(
                         ) {
                             if (date != null) {
                                 Text(date.dayOfMonth.toString(), color = when {
+                                    isSelected -> androidx.compose.ui.graphics.Color.White
                                     holiday != null -> androidx.compose.ui.graphics.Color(0xFFB42318)
                                     column == 5 -> Navy
                                     column == 6 -> androidx.compose.ui.graphics.Color(0xFFB42318)
@@ -2200,10 +2201,10 @@ private fun EmployeeMonthlyCalendar(
                                     style = MaterialTheme.typography.bodyMedium)
                                 Box(Modifier.size(5.dp).background(
                                     when {
+                                        isSelected -> androidx.compose.ui.graphics.Color.White
                                         attendance?.lateMinutes?.let { it > 0 } == true -> androidx.compose.ui.graphics.Color(0xFFB7791F)
                                         attendance != null -> Teal
                                         holiday != null -> androidx.compose.ui.graphics.Color(0xFFB42318)
-                                        isToday -> Teal
                                         else -> androidx.compose.ui.graphics.Color.Transparent
                                     }, androidx.compose.foundation.shape.CircleShape))
                             }
@@ -2211,16 +2212,9 @@ private fun EmployeeMonthlyCalendar(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("● Hadir", color = Teal, style = MaterialTheme.typography.labelSmall)
-                Text("● Terlambat", color = androidx.compose.ui.graphics.Color(0xFFB7791F), style = MaterialTheme.typography.labelSmall)
-                Text("● Libur", color = androidx.compose.ui.graphics.Color(0xFFB42318), style = MaterialTheme.typography.labelSmall)
-                Text("Abu-abu: non-kerja", color = Muted, style = MaterialTheme.typography.labelSmall)
-            }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
             error?.let { Text(it, color = androidx.compose.ui.graphics.Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) }
             HorizontalDivider(color = Line)
-            Text(selectedDate.format(DateTimeFormatter.ofPattern("EEEE, dd MMMM yyyy", Locale("id", "ID"))).replaceFirstChar { it.titlecase(Locale("id", "ID")) }, color = Navy, fontWeight = FontWeight.Bold)
             Text(selectedLabel, color = if (selectedHoliday != null) androidx.compose.ui.graphics.Color(0xFFB42318) else Muted, style = MaterialTheme.typography.bodySmall)
             if (selectedAttendance != null) {
                 Text("Absensi: ${selectedAttendance.inTime ?: "belum masuk"} → ${selectedAttendance.outTime ?: "belum pulang"}", color = Navy, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
@@ -2228,6 +2222,7 @@ private fun EmployeeMonthlyCalendar(
             } else if (selectedDate <= today && selectedWorkday && selectedHoliday == null) {
                 Text("Tidak ada catatan absensi pada tanggal ini.", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
+            CalendarNotes(selectedDate)
             if (emp.workDays.isEmpty()) Text("Jadwal hari kerja belum lengkap pada profil. Kalender tetap mengenali hari berdasarkan tanggal.", color = Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
