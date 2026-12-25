@@ -30,6 +30,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.ContentScale
@@ -47,7 +52,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.core.content.ContextCompat
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -592,7 +596,8 @@ private fun AppRoot(activity: Activity) {
                     Repo.requestAttendanceCorrection(date, type, time, reason)
                     loadHome(s.emp)
                 },
-                onLogout = { signOut() })
+                onLogout = { signOut() },
+                onRefresh = { scope.launch { refresh() } })
         }
         if (busy) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         SnackbarHost(
@@ -685,23 +690,23 @@ private fun CompactPageHeader(
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        FeatureArtwork(artwork, Modifier.size(32.dp), title)
+        FeatureArtwork(artwork, Modifier.size(42.dp), title)
         Text(
             title,
             modifier = Modifier.weight(1f),
             color = Navy,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.ExtraBold,
             maxLines = 1
         )
         extraAction?.invoke()
         IconButton(onClick = onCalendar, modifier = Modifier.size(38.dp)) {
-            FeatureArtwork(R.drawable.calendar_schedule, Modifier.size(25.dp), "Kalender")
+            FeatureArtwork(R.drawable.calendar_schedule, Modifier.size(28.dp), "Kalender")
         }
         IconButton(onClick = onHelp, modifier = Modifier.size(38.dp)) {
-            FeatureArtwork(R.drawable.help_center, Modifier.size(25.dp), "Bantuan")
+            FeatureArtwork(R.drawable.help_center, Modifier.size(28.dp), "Bantuan")
         }
     }
 }
@@ -899,7 +904,7 @@ private fun HomeScreen(
     onIn: () -> Unit, onOut: () -> Unit, onStartOvertime: (String, String) -> Unit,
     onRequest: (String, String, String, String, String, String?, ByteArray?) -> Unit,
     onCorrection: suspend (String, String, String, String) -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit, onRefresh: () -> Unit
 ) {
     val ctx = LocalContext.current
     var networkAvailable by remember { mutableStateOf(DeviceStatus.hasValidatedInternet(ctx)) }
@@ -949,6 +954,12 @@ private fun HomeScreen(
     var annualHistoryLoading by remember { mutableStateOf(false) }
     var annualHistoryError by remember { mutableStateOf<String?>(null) }
     var privateMasterPhotoUrl by remember(emp.masterPhoto) { mutableStateOf<String?>(null) }
+    var expandedProfilePhoto by remember { mutableStateOf(false) }
+    var expandedProfileQr by remember { mutableStateOf<Bitmap?>(null) }
+    androidx.activity.compose.BackHandler(enabled = expandedProfilePhoto || expandedProfileQr != null) {
+        expandedProfilePhoto = false
+        expandedProfileQr = null
+    }
     LaunchedEffect(emp.uid, emp.masterPhoto) {
         privateMasterPhotoUrl = if (emp.masterPhoto.isNotBlank()) runCatching { Repo.myMasterPhotoUrl() }.getOrNull() else null
     }
@@ -1115,6 +1126,22 @@ private fun HomeScreen(
     }
     val tooEarly = !earlyOutApproved && outOpensAt != null && currentTime.isBefore(outOpensAt)
     val clockOutLocked = inTs != null && (overtimeLocked || tooEarly)
+    val contentScrollState = rememberScrollState()
+    var pullDistance by remember { mutableFloatStateOf(0f) }
+    val pullThresholdPx = with(LocalDensity.current) { 76.dp.toPx() }
+    val pullRefreshConnection = remember(contentScrollState, onRefresh, pullThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (contentScrollState.value == 0 && available.y > 0f) pullDistance += available.y
+                return Offset.Zero
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (contentScrollState.value == 0 && pullDistance >= pullThresholdPx) onRefresh()
+                pullDistance = 0f
+                return Velocity.Zero
+            }
+        }
+    }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     ModalNavigationDrawer(
@@ -1216,9 +1243,13 @@ private fun HomeScreen(
             }
         }
     ) { inset ->
-        Column(Modifier.fillMaxSize().background(Warm).verticalScroll(rememberScrollState())
+        Column(Modifier.fillMaxSize().background(Warm).nestedScroll(pullRefreshConnection).verticalScroll(contentScrollState)
             .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = inset.calculateBottomPadding() + if (selectedTab == 0) 90.dp else 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (pullDistance > 0f) {
+                Text(if (pullDistance >= pullThresholdPx) "Lepaskan untuk memperbarui" else "Tarik ke bawah untuk memperbarui…",
+                    color = Teal, style = MaterialTheme.typography.labelMedium, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
             if (selectedTab != 0) {
                 val pageTitle = when (selectedTab) {
                     1 -> "Riwayat absensi"
@@ -1247,7 +1278,6 @@ private fun HomeScreen(
                     onCalendar = { showCalendar = true },
                     onHelp = { if (selectedTab != 9) navigateToTab(9) },
                     extraAction = when (selectedTab) {
-                        4 -> ({ TextButton(onClick = onLogout) { Text("Keluar") } })
                         9 -> ({ TextButton(onClick = { navigateBackToPreviousTabOrHome() }) { Text("Kembali") } })
                         else -> null
                     }
@@ -1661,28 +1691,61 @@ private fun HomeScreen(
                     }
                 }
                 else -> {
-                    Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
-                        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            // Foto master hasil pendaftaran wajah, ditampilkan vertikal 3:4.
                             if (!privateMasterPhotoUrl.isNullOrBlank()) {
                                 AsyncImage(
                                     model = privateMasterPhotoUrl,
                                     contentDescription = "Foto profil ${emp.name}",
-                                    modifier = Modifier.size(72.dp).clip(androidx.compose.foundation.shape.CircleShape),
+                                    modifier = Modifier.width(108.dp).aspectRatio(3f / 4f).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).clickable { expandedProfilePhoto = true },
                                     contentScale = ContentScale.Crop,
                                     placeholder = painterResource(R.drawable.employee_profile),
                                     error = painterResource(R.drawable.employee_profile)
                                 )
-                            } else Surface(modifier = Modifier.size(72.dp), color = Teal, shape = androidx.compose.foundation.shape.CircleShape) { Box(contentAlignment = Alignment.Center) { Text(emp.name.take(1).uppercase(), color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.headlineLarge) } }
-                            Text(emp.name, color = Navy, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                            Text(emp.position, color = Muted)
-                            if (emp.employeeId.isNotBlank()) {
-                                Text(emp.employeeId, color = Teal, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-                                val qr = remember(emp.employeeId) { makeQrBitmap(emp.employeeId) }
-                                qr?.let { Image(bitmap = it.asImageBitmap(), contentDescription = "QR Code ID karyawan", modifier = Modifier.size(180.dp)) }
-                                Text("Tunjukkan QR ini saat diperlukan untuk identifikasi karyawan.", color = Muted, style = MaterialTheme.typography.bodySmall)
                             } else {
-                                Text("ID karyawan belum diterbitkan HR.", color = Muted)
+                                Surface(
+                                    modifier = Modifier.width(108.dp).aspectRatio(3f / 4f).clickable { expandedProfilePhoto = true },
+                                    color = Teal,
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(emp.name.take(1).uppercase(), color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.headlineLarge)
+                                    }
+                                }
                             }
+                            Column(
+                                modifier = Modifier.weight(1f).heightIn(min = 144.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(emp.name.ifBlank { "Nama karyawan" }, color = Navy, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2)
+                                IdCardField("Jabatan", emp.position)
+                                IdCardField("Posisi", emp.workArea)
+                                IdCardField("ID", emp.employeeId.ifBlank { "Belum diterbitkan" })
+                                Spacer(Modifier.weight(1f))
+                                if (emp.employeeId.isNotBlank()) {
+                                    val qr = remember(emp.employeeId) { makeQrBitmap(emp.employeeId) }
+                                    qr?.let {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Bottom) {
+                                            Image(bitmap = it.asImageBitmap(), contentDescription = "Barcode QR ID karyawan", modifier = Modifier.size(88.dp).clickable { expandedProfileQr = it })
+                                        }
+                                    }
+                                } else {
+                                    Text("Barcode tersedia setelah HR menerbitkan ID.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                             HorizontalDivider()
                             Text("DATA PRIBADI", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             ProfileField("Email", emp.email)
@@ -1747,6 +1810,7 @@ private fun HomeScreen(
                 }
             }
         }
+    }
                     if (showAttendanceCorrection) {
                         AlertDialog(onDismissRequest = { showAttendanceCorrection = false },
                             title = { Text("Pengajuan Koreksi Absensi", color = Navy, fontWeight = FontWeight.Bold) },
@@ -1780,6 +1844,13 @@ private fun HomeScreen(
                     } else {
                         correctionMessage?.let { Text(it, color = Teal) }
                     }
+    ProfileLightboxDialogs(
+        photoUrl = privateMasterPhotoUrl,
+        showPhoto = expandedProfilePhoto,
+        qrBitmap = expandedProfileQr,
+        onClosePhoto = { expandedProfilePhoto = false },
+        onCloseQr = { expandedProfileQr = null }
+    )
     if (showCalendar) AlertDialog(
         onDismissRequest = { showCalendar = false },
         modifier = Modifier.fillMaxWidth(0.96f),
@@ -1818,6 +1889,34 @@ private fun HomeScreen(
     }
 }
 
+@Composable
+private fun ProfileLightboxDialogs(
+    photoUrl: String?,
+    showPhoto: Boolean,
+    qrBitmap: Bitmap?,
+    onClosePhoto: () -> Unit,
+    onCloseQr: () -> Unit
+) {
+    if (showPhoto && !photoUrl.isNullOrBlank()) {
+        Dialog(onDismissRequest = onClosePhoto, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black), contentAlignment = Alignment.Center) {
+                AsyncImage(model = photoUrl, contentDescription = "Foto profil diperbesar",
+                    modifier = Modifier.fillMaxWidth().padding(18.dp), contentScale = ContentScale.Fit)
+                Text("Ketuk tombol Kembali untuk menutup", color = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    if (qrBitmap != null) {
+        Dialog(onDismissRequest = onCloseQr, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xF20B1724)), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Image(bitmap = qrBitmap.asImageBitmap(), contentDescription = "Barcode QR diperbesar",
+                        modifier = Modifier.fillMaxWidth(0.82f).aspectRatio(1f).background(androidx.compose.ui.graphics.Color.White).padding(18.dp))
+                    Text("Ketuk tombol Kembali untuk menutup", color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
     }
 }
 
@@ -1952,6 +2051,13 @@ private fun helpStatusLabel(status: String?): String = when (status) {
             Text(value, color = Navy, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
             Text(label, color = Muted, style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable private fun IdCardField(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Top) {
+        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
+        Text(value.ifBlank { "—" }, color = Ink, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
     }
 }
 
