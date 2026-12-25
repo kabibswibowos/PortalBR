@@ -64,7 +64,6 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
 import java.time.LocalDate
 import java.time.LocalTime
@@ -860,7 +859,7 @@ private fun invitationLabel(emp: Employee): String {
     return "Diundang interview: $time, $note"
 }
 
-private fun formatLocalDateTime(timestamp: Timestamp?): String =
+private fun formatLocalDateTime(timestamp: Ts?): String =
     timestamp?.let { formatTimestamp(it.toDate().time) } ?: "belum ditentukan"
 
 private fun formatTimestamp(epochMillis: Long): String = try {
@@ -2655,7 +2654,7 @@ private fun UnifiedRequestDialog(
                     )
                 }
                 if (isCuti && categoryChosen) {
-                    Surface(color = TealPale, shape = RoundedCornerShape(12.dp)) {
+                    Surface(color = TealPale, shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("Preview potongan saldo", color = Teal, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                             Text(
