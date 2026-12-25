@@ -1,5 +1,7 @@
 package com.portalbr
 
+import android.app.DatePickerDialog
+import android.view.WindowManager
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -31,4 +33,13 @@ fun jsonToAny(v: Any?): Any? = when (v) {
     is JSONObject -> v.keys().asSequence().associateWith { jsonToAny(v.get(it)) }
     is JSONArray -> (0 until v.length()).map { jsonToAny(v.get(it)) }
     else -> v
+}
+
+/** Dialog kalender tema bawaan tampil kecil; tampilkan diperlebar mengikuti lebar layar. */
+fun DatePickerDialog.showWide() {
+    show()
+    window?.setLayout(
+        (context.resources.displayMetrics.widthPixels * 0.92f).toInt(),
+        WindowManager.LayoutParams.WRAP_CONTENT
+    )
 }

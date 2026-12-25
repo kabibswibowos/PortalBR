@@ -32,7 +32,7 @@ import java.time.LocalDate
 /** Isian pendaftaran. Sebagian besar terisi dari pindai KTP. birth berformat dd/MM/yyyy; address = satu kolom 5 baris. */
 internal data class Draft(
     val name: String = "", val phone: String = "", val address: String = "", val birth: String = "",
-    val nik: String = "", val birthPlace: String = "", val gender: String = "", val religion: String = "",
+    val nik: String = "", val birthPlace: String = "", val gender: String = "",
     val nikConfirmed: Boolean = false,
     val educationLevel: String = "", val schoolName: String = "", val schoolCity: String = "", val graduationYear: String = "",
     val work1Company: String = "", val work1Position: String = "", val work1Duration: String = "", val work1ExitYear: String = "", val work1Reason: String = "",
@@ -119,7 +119,7 @@ internal fun RegisterForm(
             set(d.copy(birth = "%02d/%02d/%04d".format(day, m + 1, y), nikConfirmed = false))
         }, init.year, init.monthValue - 1, init.dayOfMonth).apply {
             datePicker.maxDate = System.currentTimeMillis()
-        }.show()
+        }.showWide()
     }
 
     val birthIso = validBirth(d.birth)
@@ -219,7 +219,6 @@ internal fun RegisterForm(
                     ) { Text(g, color = if (sel) Color.White else Navy, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall) }
                 }
             }
-            F("Agama", d.religion, { set(d.copy(religion = it.uppercase())) })
             OutlinedTextField(
                 d.address, { set(d.copy(address = it.uppercase())) }, label = { Text("Alamat (sesuai KTP)") },
                 placeholder = { Text("Alamat\nRT/RW\nKel/Desa\nKecamatan\nKabupaten/Kota, Provinsi") },

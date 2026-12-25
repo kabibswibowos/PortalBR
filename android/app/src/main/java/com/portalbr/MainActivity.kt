@@ -202,7 +202,6 @@ private fun AppRoot(activity: Activity) {
                 birthPlace = k.birthPlace.ifBlank { draft.birthPlace },
                 birth = if (k.birthDate.isNotBlank()) k.birthDate.replace('-', '/') else draft.birth,
                 gender = k.gender.ifBlank { draft.gender },
-                religion = k.religion.ifBlank { draft.religion },
                 address = k.addressBlock().ifBlank { draft.address },
                 nikConfirmed = false
             )
@@ -293,7 +292,7 @@ private fun AppRoot(activity: Activity) {
                 "name" to NameFmt.title(draft.name.trim()), "email" to (u.email ?: ""), "phone" to draft.phone.trim(),
                 "address" to draft.address.trim(), "birthDate" to (validBirth(draft.birth) ?: draft.birth.trim()),
                 "nik" to draft.nik.trim(), "birthPlace" to draft.birthPlace.trim(), "gender" to draft.gender,
-                "religion" to draft.religion.trim(), "nikConfirmedMismatch" to draft.nikConfirmed,
+                "nikConfirmedMismatch" to draft.nikConfirmed,
                 "education" to mapOf("level" to draft.educationLevel.trim(), "schoolName" to draft.schoolName.trim(), "schoolCity" to draft.schoolCity.trim(), "graduationYear" to draft.graduationYear.trim()),
                 "workHistory" to listOf(
                     mapOf("company" to draft.work1Company.trim(), "position" to draft.work1Position.trim(), "duration" to draft.work1Duration.trim(), "exitYear" to draft.work1ExitYear.trim(), "reason" to draft.work1Reason.trim()),
@@ -1628,14 +1627,12 @@ private fun HomeScreen(
                             ProfileField("Tempat, tanggal lahir", listOf(emp.birthPlace, emp.birthDate).filter { it.isNotBlank() }.joinToString(", "))
                             ProfileField("Umur", ageFromBirth(emp.birthDate)?.let { "$it tahun" } ?: "—")
                             ProfileField("Jenis kelamin", emp.gender)
-                            ProfileField("Agama", emp.religion)
                             ProfileField("Alamat", emp.address)
                             HorizontalDivider()
                             Text("INFORMASI KEPEGAWAIAN", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             ProfileField("ID karyawan", emp.employeeId)
                             ProfileField("Jabatan", emp.position)
                             ProfileField("Bagian / posisi pekerjaan", emp.workArea)
-                            ProfileField("Divisi", emp.division)
                             ProfileField("Status", employeeStatusLabel(emp.status))
                             ProfileField("Tanggal mulai bekerja", employeeDateLabel(emp.joinDate))
                             ProfileField("Tanggal registrasi akun", employeeDateLabel(emp.registeredAt))
@@ -1843,7 +1840,7 @@ private fun helpStatusLabel(status: String?): String = when (status) {
                     if (creating) {
                         OutlinedTextField(value = requestDate, onValueChange = { }, label = { Text("Tanggal") }, modifier = Modifier.fillMaxWidth().clickable {
                             val d = runCatching { LocalDate.parse(requestDate) }.getOrDefault(LocalDate.now(Config.ZONE))
-                            DatePickerDialog(ctx, { _, y, m, day -> requestDate = LocalDate.of(y, m + 1, day).toString() }, d.year, d.monthValue - 1, d.dayOfMonth).show()
+                            DatePickerDialog(ctx, { _, y, m, day -> requestDate = LocalDate.of(y, m + 1, day).toString() }, d.year, d.monthValue - 1, d.dayOfMonth).showWide()
                         }, readOnly = true, singleLine = true, trailingIcon = { FeatureArtwork(R.drawable.calendar_schedule, Modifier.size(24.dp), "Pilih tanggal") })
                         Text("Kategori", color = Muted, style = MaterialTheme.typography.labelMedium)
                         Box(Modifier.fillMaxWidth()) {
