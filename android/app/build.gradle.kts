@@ -12,8 +12,8 @@ android {
         applicationId = "com.portalbr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "1.4.32"
+        versionCode = 47
+        versionName = "1.4.37"
         fun buildConfigString(name: String): String {
             val value = System.getenv(name).orEmpty()
             return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""

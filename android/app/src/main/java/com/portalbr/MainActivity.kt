@@ -421,6 +421,8 @@ private fun AppRoot(activity: Activity) {
             val best = r.embeddings.maxOfOrNull { e ->
                 if (e.size != Employee.DIM) -1f else emp.face.maxOfOrNull { FaceEngine.cosine(e, it) } ?: -1f
             } ?: -1f
+            val jenisLog = if (mode == Mode.CHECK_IN) "Absen masuk" else "Absen pulang"
+            fun catat(pesan: String) = AbsenLog.add(ctx, u.uid, jenisLog, pesan, r.spoofScore.toDouble(), best.toDouble())
             val fail: String? = when {
                 r.spoofScore > office.spoofThreshold -> "Pengambilan gambar gagal, wajah kurang jelas."
                 r.startSimilarity < 0.5f -> "Pengambilan gambar gagal, wajah kurang jelas."
@@ -430,6 +432,12 @@ private fun AppRoot(activity: Activity) {
             if (fail != null) {
                 // Verifikasi ditolak: tampilkan alasan saja. Foto tidak diunggah
                 // dan tidak dibuatkan dokumen riwayat percobaan.
+                val sebab = when {
+                    r.spoofScore > office.spoofThreshold -> "skor spoof di atas ambang"
+                    r.startSimilarity < 0.5f -> "wajah berubah selama verifikasi"
+                    else -> "kemiripan wajah di bawah ambang"
+                }
+                catat("Ditolak di HP, tidak dikirim: $sebab.")
                 floatingNotice = fail
                 return@launch
             }
@@ -437,6 +445,7 @@ private fun AppRoot(activity: Activity) {
             // akun, perangkat, GPS, jadwal, skor, dan status absensi sebelum menyimpan foto/data.
             // Perangkat kosong akan diikat backend secara atomik hanya jika absensi berhasil.
             val jpeg = PhotoStorage.toJpeg(r.photo)
+            catat("Verifikasi lolos, mengirim ke server…")
             val ts = Repo.submitAttendance(
                 type = type,
                 emp = emp,
@@ -453,6 +462,7 @@ private fun AppRoot(activity: Activity) {
                 faceCrop = r.faceCrop
             )
             pendingLoc = null
+            catat("Berhasil: tersimpan di server pukul ${Repo.fmt(ts)}.")
             Reminders.markDone(ctx, type)
             loadHome((screen as? Screen.Home)?.emp ?: emp)
             notice = if (mode == Mode.CHECK_IN) {
@@ -469,13 +479,26 @@ private fun AppRoot(activity: Activity) {
             if (mode == Mode.REGISTER) {
                 notice = "Pendaftaran wajah gagal: ${e.message ?: "silakan coba kembali."}"
             } else if (homeEmp != null) {
-                // Periksa dokumen attendance dari SERVER sebelum meminta pengguna mencoba lagi.
-                val latest = try { Repo.todayServer(homeEmp.uid) } catch (_: Exception) { null }
+                // Periksa SERVER beberapa kali: unggahan lambat bisa selesai setelah HP menyerah.
+                var latest: DocumentSnapshot? = null
+                val field = if (mode == Mode.CHECK_IN) "checkIn.ts" else "checkOut.ts"
+                val jenisLog = if (mode == Mode.CHECK_IN) "Absen masuk" else "Absen pulang"
+                AbsenLog.add(ctx, homeEmp.uid, jenisLog, "Kirim bermasalah: ${e.javaClass.simpleName}: ${e.message}")
+                for (percobaan in 1..(if (e is ApiError) 1 else 4)) {
+                    if (percobaan > 1) delay(4000)
+                    latest = try { Repo.todayServer(homeEmp.uid) } catch (_: Exception) { latest }
+                    if (latest?.getTimestamp(field) != null) break
+                }
                 val savedAt = when (mode) {
                     Mode.CHECK_IN -> latest?.getTimestamp("checkIn.ts")
                     Mode.CHECK_OUT -> latest?.getTimestamp("checkOut.ts")
                     else -> null
                 }
+                AbsenLog.add(ctx, homeEmp.uid, jenisLog, when {
+                    savedAt != null -> "Dicek ulang: sudah tersimpan pukul ${Repo.fmt(savedAt)}."
+                    latest == null -> "Dicek ulang: server tidak dapat dihubungi, status belum pasti."
+                    else -> "Dicek ulang: belum tercatat di server."
+                })
                 if (latest != null) today = latest
                 if (savedAt != null) {
                     notice = if (mode == Mode.CHECK_IN) {
@@ -487,7 +510,7 @@ private fun AppRoot(activity: Activity) {
                 } else {
                     notice = when (e) {
                         is ApiError -> e.message ?: "Absensi ditolak oleh server."
-                        else -> "Gagal mengirim absensi (${e.javaClass.simpleName}): ${e.message ?: "Tidak ada keterangan error."}. Riwayat server belum menunjukkan absensi tersimpan. Periksa koneksi sebelum mencoba lagi."
+                        else -> "Status absensi belum pasti: kiriman bermasalah dan server belum menunjukkan absen tersimpan. Tunggu sebentar, lalu cek di tab Riwayat (log hari ini) sebelum mencoba lagi."
                     }
                 }
             } else {
@@ -910,6 +933,8 @@ private fun HomeScreen(
     onLogout: () -> Unit, onRefresh: () -> Unit
 ) {
     val ctx = LocalContext.current
+    var showAbsenLog by remember { mutableStateOf(false) }
+    if (showAbsenLog) AbsenLogDialog(emp.uid, ctx, officeConfig) { showAbsenLog = false }
     var networkAvailable by remember { mutableStateOf(DeviceStatus.hasValidatedInternet(ctx)) }
     var deviceSecurity by remember { mutableStateOf(SecurityGuard.check(ctx)) }
     LaunchedEffect(Unit) {
@@ -1006,6 +1031,7 @@ private fun HomeScreen(
     var mandorActionId by remember { mutableStateOf<String?>(null) }
     var mandorMessage by remember { mutableStateOf<String?>(null) }
     val mandorScope = rememberCoroutineScope()
+    if (emp.isCoordinator) PopupIzinMandor()
     LaunchedEffect(emp.uid, emp.isCoordinator) {
         if (emp.isCoordinator) {
             while (true) {
@@ -1205,7 +1231,7 @@ private fun HomeScreen(
                 HorizontalDivider(color = Line)
                 val menuItems = buildList {
                     add(Triple(0, R.drawable.home_house, "Beranda")); add(Triple(3, R.drawable.notification_bell, "Pemberitahuan")); add(Triple(1, R.drawable.attendance_history, "Riwayat Absensi"))
-                    if (emp.isCoordinator) add(Triple(7, R.drawable.team_approval, "Persetujuan Lembur Tim"))
+                    if (emp.isCoordinator || emp.position.contains("kepala bagian", true)) add(Triple(7, R.drawable.team_approval, "Persetujuan Lembur Tim"))
                     add(Triple(8, R.drawable.leave_request, "Saldo & Riwayat Cuti")); add(Triple(4, R.drawable.employee_profile, "Profil Saya")); add(Triple(6, R.drawable.ic_settings_gear, "Pengaturan"))
                 }
                 menuItems.forEach { (tab, artwork, label) ->
@@ -1519,7 +1545,9 @@ private fun HomeScreen(
                         SummaryChip("Terlambat", lateDays.toString(), Modifier.weight(1f))
                     }
                     if (!annualHistoryLoading && annualHistoryRows.isEmpty()) Text("Belum ada riwayat kehadiran pada tahun $attendanceYear.", color = Muted)
-                    annualHistoryRows.forEach { day -> Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+                    val hariIni = LocalDate.now(Config.ZONE).toString()
+                    if (attendanceYear == LocalDate.now(Config.ZONE).year) OutlinedButton(onClick = { showAbsenLog = true }, modifier = Modifier.fillMaxWidth()) { Text("Log absen hari ini") }
+                    annualHistoryRows.forEach { day -> Card(modifier = if (day.date == hariIni) Modifier.clickable { showAbsenLog = true } else Modifier, colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
                         Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { Text(day.date, color = Navy, fontWeight = FontWeight.SemiBold); if (day.lateMinutes > 0) Text("Terlambat ${day.lateMinutes} menit", color = androidx.compose.ui.graphics.Color(0xFF9E3A38)); if (day.outTime == null) Text("Belum ada absen pulang", color = Muted, style = MaterialTheme.typography.bodySmall) }; Text("${day.inTime ?: "—"} → ${day.outTime ?: "—"}", color = Ink) }
                     } }
                     Text("Riwayat lembur", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -1692,6 +1720,8 @@ private fun HomeScreen(
                 }
                 7 -> {
                     Text("Hanya pengajuan anggota tim yang menjadi tanggung jawab Anda.", color = Muted)
+                    if (emp.isCoordinator) TombolKehadiranTim()
+                    TombolIzinTim()
                     OutlinedButton(onClick = {
                         showTeamAvailability = true
                         gpsScope.launch {
