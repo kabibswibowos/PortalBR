@@ -33,7 +33,7 @@ fun BarisRiwayat(judul: String, ringkas: String, isi: @Composable () -> Unit) {
 private fun hariLibur(year: Int): Set<String>? {
     var libur by remember(year) { mutableStateOf<Set<String>?>(null) }
     LaunchedEffect(year) {
-        try { libur = Repo.holidays(year).map { it["tanggal"].toString().take(10) }.toSet() }
+        try { libur = Repo.holidays(year).map { it["date"].toString().take(10) }.toSet() }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) { libur = null }
     }
@@ -80,6 +80,8 @@ fun RingkasanBulan(emp: Employee, izin: List<PermissionRecord>) {
         WorkSchedule.isWorkDay(d, emp.workDays) && s !in libur.orEmpty() &&
             izin.any { it.status == "approved" && s >= it.date && s <= it.endDate.ifBlank { it.date } }
     }
+    Spacer(Modifier.height(10.dp))
+    Text("Rekap Kehadiran " + kini.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale("id", "ID"))), color = Navy, fontWeight = FontWeight.Bold)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SummaryChip("Masuk", masuk?.toString() ?: "—", Modifier.weight(1f))
         SummaryChip("Izin", hariIzin.toString(), Modifier.weight(1f))

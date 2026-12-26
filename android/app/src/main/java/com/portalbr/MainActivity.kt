@@ -977,6 +977,7 @@ private fun HomeScreen(
     androidx.activity.compose.BackHandler(enabled = tabBackStack.isNotEmpty()) {
         navigateBackToPreviousTabOrHome()
     }
+    var jenisRiwayat by remember { mutableIntStateOf(0) }
     var attendanceYear by remember { mutableIntStateOf(LocalDate.now(Config.ZONE).year) }
     var annualHistoryRows by remember { mutableStateOf<List<DayRecord>>(emptyList()) }
     var annualHistoryLoading by remember { mutableStateOf(false) }
@@ -1106,7 +1107,7 @@ private fun HomeScreen(
     val gpsScope = rememberCoroutineScope()
     LaunchedEffect(selectedTab, attendanceYear) {
         if (selectedTab == 6) deviceSecurity = SecurityGuard.check(ctx)
-        if (selectedTab == 0 || selectedTab == 3) {
+        if (selectedTab == 0 || selectedTab == 3 || selectedTab == 10) {
             noticeStatus = "Memuat…"
             noticeStatus = try {
                 notices = Repo.notifications()
@@ -1232,7 +1233,7 @@ private fun HomeScreen(
                 val menuItems = buildList {
                     add(Triple(0, R.drawable.home_house, "Beranda")); add(Triple(3, R.drawable.notification_bell, "Pemberitahuan")); add(Triple(1, R.drawable.attendance_history, "Riwayat Absensi"))
                     if (emp.isCoordinator || emp.position.contains("kepala bagian", true)) add(Triple(7, R.drawable.team_approval, "Persetujuan Lembur Tim"))
-                    add(Triple(8, R.drawable.leave_request, "Saldo & Riwayat Cuti")); add(Triple(4, R.drawable.employee_profile, "Profil Saya")); add(Triple(6, R.drawable.ic_settings_gear, "Pengaturan"))
+                    add(Triple(10, R.drawable.ic_peringatan, "Peringatan Saya")); add(Triple(8, R.drawable.leave_request, "Saldo & Riwayat Cuti")); add(Triple(4, R.drawable.employee_profile, "Profil Saya")); add(Triple(6, R.drawable.ic_settings_gear, "Pengaturan"))
                 }
                 menuItems.forEach { (tab, artwork, label) ->
                     NavigationDrawerItem(
@@ -1331,6 +1332,7 @@ private fun HomeScreen(
                     7 -> "Persetujuan lembur tim"
                     8 -> "Cuti tahunan saya"
                     9 -> "Pusat bantuan"
+                    10 -> "Peringatan Saya"
                     else -> "Portal BR"
                 }
                 val pageIcon = when (selectedTab) {
@@ -1342,6 +1344,7 @@ private fun HomeScreen(
                     7 -> R.drawable.team_approval
                     8 -> R.drawable.leave_request
                     9 -> R.drawable.help_center
+                    10 -> R.drawable.ic_peringatan
                     else -> R.drawable.home_house
                 }
                 CompactPageHeader(
@@ -1444,14 +1447,17 @@ private fun HomeScreen(
                             if (afterWorkEnd) Button(onClick = { showOvertime = true }, enabled = networkAvailable, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("AJUKAN LEMBUR") }
                         }
                     }
-                    if (notices.isNotEmpty()) {
+                    if (true) {
                         Column(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Color.White, androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
                             .border(1.dp, Line, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FeatureArtwork(R.drawable.announcement, Modifier.size(34.dp))
                                 Text("PEMBARUAN TERBARU", color = Navy, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                             }
-                            notices.take(4).forEach { n ->
+                            val batas = LocalDate.now(Config.ZONE).minusDays(2).toString()
+                            val terbaru = notices.filter { it["waktu"].toString().take(10) >= batas }.maxByOrNull { it["waktu"].toString() }
+                            if (terbaru == null) Text("Tidak ada pemberitahuan terbaru", color = Muted)
+                            listOfNotNull(terbaru).forEach { n ->
                                 Column(Modifier.fillMaxWidth().background(Warm, androidx.compose.foundation.shape.RoundedCornerShape(9.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(n["judul"]?.toString().orEmpty().ifBlank { "Pemberitahuan" }, color = Navy, fontWeight = FontWeight.SemiBold)
                                     Text(n["waktu"]?.toString().orEmpty(), color = Muted, style = MaterialTheme.typography.labelSmall)
@@ -1540,6 +1546,12 @@ private fun HomeScreen(
                     }
                     if (annualHistoryLoading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Teal)
                     annualHistoryError?.let { Text(it, color = androidx.compose.ui.graphics.Color(0xFFB42318)) }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Kehadiran", "Lembur", "Koreksi", "Izin").forEachIndexed { i, nama ->
+                            FilterChip(selected = jenisRiwayat == i, onClick = { jenisRiwayat = i }, label = { Text(nama) })
+                        }
+                    }
+                    if (jenisRiwayat == 0) {
                     val lateDays = annualHistoryRows.count { it.lateMinutes > 0 }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SummaryChip("Hadir", annualHistoryRows.size.toString(), Modifier.weight(1f))
@@ -1548,12 +1560,16 @@ private fun HomeScreen(
                     }
                     if (!annualHistoryLoading && annualHistoryRows.isEmpty()) Text("Belum ada riwayat kehadiran pada tahun $attendanceYear.", color = Muted)
                     val hariIni = LocalDate.now(Config.ZONE).toString()
-                    annualHistoryRows.forEach { day -> BarisRiwayat(day.date, "${day.inTime ?: "—"} → ${day.outTime ?: "—"}") {
+                    annualHistoryRows.filter { it.date != hariIni }.forEach { day -> BarisRiwayat(day.date, "${day.inTime ?: "—"} → ${day.outTime ?: "—"}") {
                         Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { Text(day.date, color = Navy, fontWeight = FontWeight.SemiBold); if (day.lateMinutes > 0) Text("Terlambat ${day.lateMinutes} menit", color = androidx.compose.ui.graphics.Color(0xFF9E3A38)); if (day.outTime == null) Text("Belum ada absen pulang", color = Muted, style = MaterialTheme.typography.bodySmall) }; Text("${day.inTime ?: "—"} → ${day.outTime ?: "—"}", color = Ink) }
                     } }
+                    }
+                    if (jenisRiwayat == 1) {
                     Text("Riwayat lembur", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (overtimes.isEmpty()) Text("Belum ada riwayat lembur.", color = Muted)
                     overtimes.filter { it.date.startsWith("$attendanceYear-") }.forEach { o -> BarisRiwayat("Lembur ${o.date}", o.status.uppercase()) { Column(Modifier.fillMaxWidth().padding(13.dp)) { Text("${o.date} · ${o.status.uppercase()}", color = Navy, fontWeight = FontWeight.Bold); Text("${o.startTime ?: "—"} → ${o.endTime ?: "berlangsung"} WIB", color = Ink); Text(o.reason, color = Muted) } } }
+                    }
+                    if (jenisRiwayat == 2) {
                     Text("Riwayat koreksi absensi", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (correctionHistory.isEmpty()) Text("Belum ada pengajuan koreksi absensi.", color = Muted)
                     correctionHistory.filter { it["date"]?.toString()?.startsWith("$attendanceYear-") == true }.forEach { c ->
@@ -1567,6 +1583,8 @@ private fun HomeScreen(
                             }
                         }
                     }
+                    }
+                    if (jenisRiwayat == 3) {
                     Text("Riwayat pengajuan izin", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (permissions.isEmpty()) Text("Belum ada riwayat pengajuan izin.", color = Muted)
                     permissions.filter { it.date.startsWith("$attendanceYear-") || it.endDate.startsWith("$attendanceYear-") }.forEach { a -> BarisRiwayat("${a.category} ${a.date}", a.status.uppercase()) { Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1595,16 +1613,12 @@ private fun HomeScreen(
                             }) { Text("Batalkan pengajuan", color = androidx.compose.ui.graphics.Color(0xFFB42318)) }
                         }
                     } } }
+                    }
                 }
                 3 -> {
                     noticeStatus?.let { Text(it, color = Muted) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        // Chip filter dapat menggulir horizontal agar tidak menabrak tombol Muat ulang di layar sempit.
-                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("Semua", "Belum dibaca", "HR", "Umum").forEach { filter ->
-                                FilterChip(selected = noticeFilter == filter, onClick = { noticeFilter = filter }, label = { Text(filter) })
-                            }
-                        }
+                        Spacer(Modifier.weight(1f))
                         TextButton(onClick = {
                             gpsScope.launch {
                                 noticeStatus = "Memperbarui…"
@@ -1613,15 +1627,8 @@ private fun HomeScreen(
                             }
                         }) { Text("Muat ulang") }
                     }
-                    val visibleNotices = notices.filter { n ->
-                        when (noticeFilter) {
-                            "Belum dibaca" -> n["read"] != true
-                            "HR" -> n["kategori"]?.toString()?.lowercase() in listOf("hr", "cuti", "izin", "pengajuan", "persetujuan", "pesan_pribadi_hr")
-                            "Umum" -> n["kategori"]?.toString()?.lowercase() !in listOf("hr", "cuti", "izin", "pengajuan", "persetujuan", "pesan_pribadi_hr")
-                            else -> true
-                        }
-                    }
-                    if (visibleNotices.isEmpty()) Text("Tidak ada pemberitahuan pada filter ini.", color = Muted)
+                    val visibleNotices = notices
+                    if (visibleNotices.isEmpty()) Text("Belum ada pemberitahuan.", color = Muted)
                     visibleNotices.forEach { n ->
                         val nid = noticeId(n)
                         val isUnread = n["read"] != true
@@ -1637,7 +1644,9 @@ private fun HomeScreen(
                             }
                         }
                     }
-                    Text("Pesan Pribadi (HR) · Surat Peringatan", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    
+                }
+                10 -> {
                     if (warningLetters.isEmpty()) Text("Tidak ada surat peringatan.", color = Muted)
                     warningLetters.forEach { sp ->
                         val revoked = sp["status"].toString() == "retracted"
@@ -1652,7 +1661,6 @@ private fun HomeScreen(
                             }
                         }
                     }
-
                 }
                 9 -> HelpCenterPage(onBack = { navigateBackToPreviousTabOrHome() })
                 6 -> {
@@ -1838,7 +1846,11 @@ private fun HomeScreen(
                                 IdCardField("Posisi", emp.workArea)
                                 IdCardField("ID", emp.employeeId.ifBlank { "Belum diterbitkan" })
                                 }
-                                Spacer(Modifier.height(8.dp))
+                                
+                            }
+                        }
+                        Column(Modifier.padding(horizontal = 10.dp)) {
+Spacer(Modifier.height(8.dp))
                                 if (emp.employeeId.isNotBlank()) {
                                     val qr = remember(emp.employeeId) { makeQrBitmap(emp.employeeId) }
                                     qr?.let {
@@ -1849,7 +1861,6 @@ private fun HomeScreen(
                                 } else {
                                     Text("Barcode tersedia setelah HR menerbitkan ID.", color = Muted, style = MaterialTheme.typography.labelSmall)
                                 }
-                            }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
