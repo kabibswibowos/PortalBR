@@ -1421,8 +1421,8 @@ private fun HomeScreen(
                     Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
                         Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                AttendanceTime("MASUK", inTs?.let { Repo.fmt(it) } ?: "—", Modifier.weight(1f))
-                                AttendanceTime("PULANG", outTs?.let { Repo.fmt(it) } ?: "—", Modifier.weight(1f))
+                                AttendanceTime("MASUK", inTs?.let { Repo.fmt(it) } ?: "—", Modifier.weight(1f).clickable { showAbsenLog = true })
+                                AttendanceTime("PULANG", outTs?.let { Repo.fmt(it) } ?: "—", Modifier.weight(1f).clickable { showAbsenLog = true })
                             }
                             if (inTs != null) {
                                 val l = Repo.lateMinutes(inTs, WorkSchedule.startTime(scheduleDate, emp.workStart, emp.shiftLabel))
@@ -1430,6 +1430,7 @@ private fun HomeScreen(
                             }
                         }
                     }
+                    RingkasanBulan(emp, permissions)
                     OutlinedButton(onClick = { showAbsence = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Teal), border = androidx.compose.foundation.BorderStroke(1.dp, Teal)) { Text("PENGAJUAN IZIN", fontWeight = FontWeight.Bold) }
                     if (inTs != null && outTs == null) {
                         Text("Anda belum absen pulang", color = androidx.compose.ui.graphics.Color(0xFF9A6700), fontWeight = FontWeight.Bold,
@@ -1543,20 +1544,20 @@ private fun HomeScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SummaryChip("Hadir", annualHistoryRows.size.toString(), Modifier.weight(1f))
                         SummaryChip("Terlambat", lateDays.toString(), Modifier.weight(1f))
+                        ChipTidakMasuk(emp, annualHistoryRows, attendanceYear, Modifier.weight(1f))
                     }
                     if (!annualHistoryLoading && annualHistoryRows.isEmpty()) Text("Belum ada riwayat kehadiran pada tahun $attendanceYear.", color = Muted)
                     val hariIni = LocalDate.now(Config.ZONE).toString()
-                    if (attendanceYear == LocalDate.now(Config.ZONE).year) OutlinedButton(onClick = { showAbsenLog = true }, modifier = Modifier.fillMaxWidth()) { Text("Log absen hari ini") }
-                    annualHistoryRows.forEach { day -> Card(modifier = if (day.date == hariIni) Modifier.clickable { showAbsenLog = true } else Modifier, colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+                    annualHistoryRows.forEach { day -> BarisRiwayat(day.date, "${day.inTime ?: "—"} → ${day.outTime ?: "—"}") {
                         Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { Text(day.date, color = Navy, fontWeight = FontWeight.SemiBold); if (day.lateMinutes > 0) Text("Terlambat ${day.lateMinutes} menit", color = androidx.compose.ui.graphics.Color(0xFF9E3A38)); if (day.outTime == null) Text("Belum ada absen pulang", color = Muted, style = MaterialTheme.typography.bodySmall) }; Text("${day.inTime ?: "—"} → ${day.outTime ?: "—"}", color = Ink) }
                     } }
                     Text("Riwayat lembur", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (overtimes.isEmpty()) Text("Belum ada riwayat lembur.", color = Muted)
-                    overtimes.filter { it.date.startsWith("$attendanceYear-") }.forEach { o -> Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) { Column(Modifier.fillMaxWidth().padding(13.dp)) { Text("${o.date} · ${o.status.uppercase()}", color = Navy, fontWeight = FontWeight.Bold); Text("${o.startTime ?: "—"} → ${o.endTime ?: "berlangsung"} WIB", color = Ink); Text(o.reason, color = Muted) } } }
+                    overtimes.filter { it.date.startsWith("$attendanceYear-") }.forEach { o -> BarisRiwayat("Lembur ${o.date}", o.status.uppercase()) { Column(Modifier.fillMaxWidth().padding(13.dp)) { Text("${o.date} · ${o.status.uppercase()}", color = Navy, fontWeight = FontWeight.Bold); Text("${o.startTime ?: "—"} → ${o.endTime ?: "berlangsung"} WIB", color = Ink); Text(o.reason, color = Muted) } } }
                     Text("Riwayat koreksi absensi", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (correctionHistory.isEmpty()) Text("Belum ada pengajuan koreksi absensi.", color = Muted)
                     correctionHistory.filter { it["date"]?.toString()?.startsWith("$attendanceYear-") == true }.forEach { c ->
-                        Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+                        BarisRiwayat("Koreksi ${c["date"] ?: "—"}", "Status: ${c["status"] ?: "pending"}") {
                             Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("${c["date"] ?: "—"} · ${if (c["type"] == "masuk") "Absen masuk" else "Absen pulang"}", color = Navy, fontWeight = FontWeight.Bold)
                                 Text("Asli: ${c["originalTime"] ?: "—"} · Diajukan: ${c["requestedTime"] ?: "—"}", color = Ink)
@@ -1568,7 +1569,7 @@ private fun HomeScreen(
                     }
                     Text("Riwayat pengajuan izin", color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (permissions.isEmpty()) Text("Belum ada riwayat pengajuan izin.", color = Muted)
-                    permissions.filter { it.date.startsWith("$attendanceYear-") || it.endDate.startsWith("$attendanceYear-") }.forEach { a -> Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) { Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    permissions.filter { it.date.startsWith("$attendanceYear-") || it.endDate.startsWith("$attendanceYear-") }.forEach { a -> BarisRiwayat("${a.category} ${a.date}", a.status.uppercase()) { Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("${a.category}${if (a.leaveType.isNotBlank()) " · ${a.leaveType}" else ""} · ${a.date}${if (a.endDate != a.date) " – ${a.endDate}" else ""}", color = Navy, fontWeight = FontWeight.Bold)
                         Text(when (a.status) {
                             "pending" -> "MENUNGGU PERSETUJUAN HR"
@@ -2365,7 +2366,7 @@ private fun helpStatusLabel(status: String?): String = when (status) {
             }
 }
 
-@Composable private fun SummaryChip(label: String, value: String, modifier: Modifier = Modifier) {
+@Composable internal fun SummaryChip(label: String, value: String, modifier: Modifier = Modifier) {
     Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.White), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
         Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(value, color = Navy, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
