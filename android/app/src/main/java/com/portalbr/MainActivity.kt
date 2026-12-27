@@ -51,6 +51,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.credentials.ClearCredentialStateRequest
@@ -1404,7 +1405,9 @@ private fun HomeScreen(
                                 Text(emp.name, color = Navy, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                                 Text(emp.position, color = Teal, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             }
-                            FeatureArtwork(R.drawable.employee_badge, Modifier.size(86.dp), "Profil karyawan")
+                            val qrSaya = remember(emp.employeeId) { if (emp.employeeId.isBlank()) null else makeQrBitmap(emp.employeeId) }
+                            if (qrSaya != null) Image(bitmap = qrSaya.asImageBitmap(), contentDescription = "Barcode QR ID karyawan", modifier = Modifier.size(86.dp).clickable { expandedProfileQr = qrSaya })
+                            else FeatureArtwork(R.drawable.employee_badge, Modifier.size(86.dp), "Profil karyawan")
                         }
                     }
                     if (!networkAvailable) {
@@ -1841,7 +1844,7 @@ private fun HomeScreen(
                                 verticalArrangement = Arrangement.Center
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(emp.name.ifBlank { "Nama karyawan" }, color = Navy, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2)
+                                Text(emp.name.ifBlank { "Nama karyawan" }, color = Navy, style = MaterialTheme.typography.titleMedium, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2)
                                 IdCardField("Jabatan", emp.position)
                                 IdCardField("Posisi", emp.workArea)
                                 IdCardField("ID", emp.employeeId.ifBlank { "Belum diterbitkan" })
@@ -1849,19 +1852,7 @@ private fun HomeScreen(
                                 
                             }
                         }
-                        Column(Modifier.padding(horizontal = 10.dp)) {
-Spacer(Modifier.height(8.dp))
-                                if (emp.employeeId.isNotBlank()) {
-                                    val qr = remember(emp.employeeId) { makeQrBitmap(emp.employeeId) }
-                                    qr?.let {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Bottom) {
-                                            Image(bitmap = it.asImageBitmap(), contentDescription = "Barcode QR ID karyawan", modifier = Modifier.size(88.dp).clickable { expandedProfileQr = it })
-                                        }
-                                    }
-                                } else {
-                                    Text("Barcode tersedia setelah HR menerbitkan ID.", color = Muted, style = MaterialTheme.typography.labelSmall)
-                                }
-                        }
+
                     }
                     Spacer(Modifier.height(12.dp))
                             HorizontalDivider()
@@ -1872,15 +1863,19 @@ Spacer(Modifier.height(8.dp))
                                 value = emp.phone,
                                 onEdit = { profileEditMessage = null; editPhoneValue = emp.phone; showEditPhone = true }
                             )
-                            ProfileFieldEditable(
-                                label = "Alamat",
-                                value = emp.address,
-                                onEdit = { profileEditMessage = null; editAddressValue = emp.address; showEditAddress = true }
-                            )
                             ProfileField("NIK", if (emp.nik.length >= 8) "${emp.nik.take(4)}••••••••${emp.nik.takeLast(4)}" else emp.nik)
                             ProfileField("Tempat, tanggal lahir", listOf(emp.birthPlace, emp.birthDate).filter { it.isNotBlank() }.joinToString(", "))
                             ProfileField("Umur", ageFromBirth(emp.birthDate)?.let { "$it tahun" } ?: "—")
                             ProfileField("Jenis kelamin", emp.gender)
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Alamat:", color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = { profileEditMessage = null; editAddressValue = emp.address; showEditAddress = true }) {
+                                        Text("Ubah", color = Teal, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Text(emp.address.ifBlank { "—" }, color = Ink, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
+                            }
                             Spacer(Modifier.height(8.dp))
                             Text("KONTAK DARURAT", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             Text("Maksimal 3 kontak. Perubahan langsung tersimpan.", color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -2388,8 +2383,8 @@ private fun helpStatusLabel(status: String?): String = when (status) {
 
 @Composable private fun IdCardField(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Top) {
-        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp))
-        Text(value.ifBlank { "—" }, color = Ink, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall, fontSize = 12.sp, modifier = Modifier.width(52.dp))
+        Text(value.ifBlank { "—" }, color = Ink, style = MaterialTheme.typography.bodySmall, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
     }
 }
 
