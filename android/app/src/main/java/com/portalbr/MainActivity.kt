@@ -1844,7 +1844,7 @@ private fun HomeScreen(
                                 verticalArrangement = Arrangement.Center
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(emp.name.ifBlank { "Nama karyawan" }, color = Navy, style = MaterialTheme.typography.titleMedium, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                                Text(emp.name.ifBlank { "Nama karyawan" }, color = Navy, style = MaterialTheme.typography.titleMedium, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 2)
                                 IdCardField("Jabatan", emp.position)
                                 IdCardField("Posisi", emp.workArea)
                                 IdCardField("ID", emp.employeeId.ifBlank { "Belum diterbitkan" })
@@ -1874,7 +1874,7 @@ private fun HomeScreen(
                                         Text("Ubah", color = Teal, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                     }
                                 }
-                                Text(emp.address.ifBlank { "—" }, color = Ink, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
+                                Text(emp.address.lines().map { it.trim().trimEnd(',') }.filter { it.isNotEmpty() }.joinToString(", ").ifBlank { "—" }, color = Ink, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
                             }
                             Spacer(Modifier.height(8.dp))
                             Text("KONTAK DARURAT", color = Teal, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -2383,8 +2383,8 @@ private fun helpStatusLabel(status: String?): String = when (status) {
 
 @Composable private fun IdCardField(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Top) {
-        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall, fontSize = 12.sp, modifier = Modifier.width(52.dp))
-        Text(value.ifBlank { "—" }, color = Ink, style = MaterialTheme.typography.bodySmall, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall, fontSize = 14.sp, maxLines = 1, softWrap = false, modifier = Modifier.width(72.dp))
+        Text(value.ifBlank { "—" }, color = Ink, style = MaterialTheme.typography.bodySmall, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
     }
 }
 
