@@ -364,7 +364,7 @@ object Repo {
             val inTs = parseTs(o.optJSONObject("checkIn")?.opt("ts"))
             val outTs = parseTs(o.optJSONObject("checkOut")?.opt("ts"))
             DayRecord(date, inTs?.let { fmt(it) }, outTs?.let { fmt(it) },
-                inTs?.let { lateMinutes(it, o.optJSONObject("schedule")?.optString("startTime")?.takeIf(String::isNotBlank) ?: emp.workStart) } ?: 0)
+                inTs?.let { lateMinutes(it, o.optJSONObject("schedule")?.optString("startTime")?.takeIf(String::isNotBlank) ?: emp.workStart) } ?: 0, o.optString("keterangan"))
         }
     }
 
@@ -377,7 +377,7 @@ object Repo {
             val inTs = parseTs(o.optJSONObject("checkIn")?.opt("ts"))
             val outTs = parseTs(o.optJSONObject("checkOut")?.opt("ts"))
             DayRecord(date, inTs?.let { fmt(it) }, outTs?.let { fmt(it) },
-                inTs?.let { lateMinutes(it, o.optJSONObject("schedule")?.optString("startTime")?.takeIf(String::isNotBlank) ?: emp.workStart) } ?: 0)
+                inTs?.let { lateMinutes(it, o.optJSONObject("schedule")?.optString("startTime")?.takeIf(String::isNotBlank) ?: emp.workStart) } ?: 0, o.optString("keterangan"))
         }.sortedByDescending { it.date }
     }
 

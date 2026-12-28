@@ -163,7 +163,7 @@ data class EmergencyContact(
     val address: String = ""
 )
 
-data class DayRecord(val date: String, val inTime: String?, val outTime: String?, val lateMinutes: Int)
+data class DayRecord(val date: String, val inTime: String?, val outTime: String?, val lateMinutes: Int, val keterangan: String = "")
 
 
 data class AbsenceRecord(val date: String, val reason: String, val status: String, val endDate: String = "")

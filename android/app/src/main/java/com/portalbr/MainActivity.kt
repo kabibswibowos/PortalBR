@@ -472,6 +472,7 @@ private fun AppRoot(activity: Activity) {
                     "ringan" -> "Absen masuk tercatat pukul ${Repo.fmt(ts)}.\n\nPERINGATAN RINGAN: Anda absen setelah bel masuk. Mohon tiba dan absen sebelum bel berbunyi."
                     "berat" -> "Absen masuk tercatat pukul ${Repo.fmt(ts)}.\n\nPERINGATAN BERAT: Anda terlambat $late menit."
                     "berat_menunggu_hr" -> "Absen masuk tercatat pukul ${Repo.fmt(ts)}.\n\nAnda terlambat $late menit. Absen ini menunggu persetujuan HR. Ajukan Izin Terlambat."
+                    "tanpa_izin" -> "Absen masuk tercatat pukul ${Repo.fmt(ts)}.\n\nIzin terlambat ditolak HR. Tercatat terlambat tanpa izin."
                     "disetujui_hr" -> "Absen masuk tercatat pukul ${Repo.fmt(ts)}.\n\nIzin keterlambatan Anda telah disetujui HR."
                     else -> "Absen masuk tercatat pukul ${Repo.fmt(ts)}. Tepat waktu. Terima kasih!"
                 }
@@ -1203,6 +1204,32 @@ private fun HomeScreen(
     }
     val tooEarly = !earlyOutApproved && outOpensAt != null && currentTime.isBefore(outOpensAt)
     val clockOutLocked = inTs != null && (overtimeLocked || tooEarly)
+    // Kunci absen masuk mengikuti izin terlambat; server tetap memeriksa ulang saat absen dikirim.
+    var gate by remember(emp.uid) { mutableStateOf<org.json.JSONObject?>(null) }
+    LaunchedEffect(emp.uid, inTs == null) {
+        while (inTs == null) {
+            gate = try { Api.call("status_absen_masuk") } catch (_: Exception) { gate }
+            currentTime = LocalTime.now(Config.ZONE)
+            delay(15_000)
+        }
+    }
+    val checkInNotice: String? = gate?.takeIf { inTs == null }?.let { g ->
+        val now = currentTime.hour * 60 + currentTime.minute
+        val start = g.optInt("start")
+        fun jam(m: Int) = "%02d:%02d".format(m / 60, m % 60)
+        when (g.optString("state")) {
+            "jendela" -> {
+                val from = g.optInt("from"); val until = g.optInt("until")
+                if (now < from) "Sesuai izin Anda, absen masuk dibuka pukul ${jam(from)}" + (if (until < 24 * 60) " sampai ${jam(until)}." else ".")
+                else if (now > until) "Waktu izin (${jam(from)} - ${jam(until)}) sudah lewat. Ajukan Izin Datang Terlambat lagi."
+                else null
+            }
+            "menunggu" -> if (now > start + 5) "Absen masuk terkunci. Pengajuan izin terlambat menunggu persetujuan HR." else null
+            "normal" -> if (now > start + 5) "Absen masuk terkunci sejak ${jam(start + 5)}. Ajukan Izin Datang Terlambat." else null
+            else -> null
+        }
+    }
+    val checkInLocked = checkInNotice != null
     val contentScrollState = rememberScrollState()
     var pullDistance by remember { mutableFloatStateOf(0f) }
     val pullThresholdPx = with(LocalDensity.current) { 76.dp.toPx() }
@@ -1303,7 +1330,7 @@ private fun HomeScreen(
                         }
                     }, label = { Text("Pemberitahuan") })
                 // Tombol ABSEN adalah item ketiga pada menu bawah, bukan tombol di konten Beranda.
-                NavigationBarItem(selected = false, enabled = outTs == null && !clockOutLocked,
+                NavigationBarItem(selected = false, enabled = outTs == null && !clockOutLocked && !checkInLocked,
                     onClick = { if (inTs == null) onIn() else onOut() },
                     icon = {
                         Box(Modifier.offset(y = (-5).dp).size(50.dp)
@@ -1436,6 +1463,8 @@ private fun HomeScreen(
                             }
                         }
                     }
+                    checkInNotice?.let { Text(it, color = androidx.compose.ui.graphics.Color(0xFFB45309), fontWeight = FontWeight.SemiBold) }
+                    today?.getString("keterangan")?.takeIf { it.isNotBlank() }?.let { Text(it, color = Navy, fontWeight = FontWeight.SemiBold) }
                     RingkasanBulan(emp, permissions)
                     OutlinedButton(onClick = { showAbsence = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = Teal), border = androidx.compose.foundation.BorderStroke(1.dp, Teal)) { Text("PENGAJUAN IZIN", fontWeight = FontWeight.Bold) }
                     if (inTs != null && outTs == null) {
@@ -1444,7 +1473,7 @@ private fun HomeScreen(
                     }
                     if (outTs == null) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = { if (inTs == null) onIn() else onOut() }, enabled = networkAvailable && !(inTs != null && clockOutLocked), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Teal)) {
+                            Button(onClick = { if (inTs == null) onIn() else onOut() }, enabled = networkAvailable && !checkInLocked && !(inTs != null && clockOutLocked), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Teal)) {
                                 Text(if (inTs == null) "ABSEN MASUK" else if (tooEarly) "PULANG AKTIF $outOpensAt" else "ABSEN PULANG")
                             }
                             if (afterWorkEnd) Button(onClick = { showOvertime = true }, enabled = networkAvailable, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFB45309))) { Text("AJUKAN LEMBUR") }
@@ -1564,7 +1593,7 @@ private fun HomeScreen(
                     if (!annualHistoryLoading && annualHistoryRows.isEmpty()) Text("Belum ada riwayat kehadiran pada tahun $attendanceYear.", color = Muted)
                     val hariIni = LocalDate.now(Config.ZONE).toString()
                     annualHistoryRows.filter { it.date != hariIni }.forEach { day -> BarisRiwayat(day.date, "${day.inTime ?: "—"} → ${day.outTime ?: "—"}") {
-                        Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { Text(day.date, color = Navy, fontWeight = FontWeight.SemiBold); if (day.lateMinutes > 0) Text("Terlambat ${day.lateMinutes} menit", color = androidx.compose.ui.graphics.Color(0xFF9E3A38)); if (day.outTime == null) Text("Belum ada absen pulang", color = Muted, style = MaterialTheme.typography.bodySmall) }; Text("${day.inTime ?: "—"} → ${day.outTime ?: "—"}", color = Ink) }
+                        Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { Text(day.date, color = Navy, fontWeight = FontWeight.SemiBold); if (day.lateMinutes > 0) Text("Terlambat ${day.lateMinutes} menit", color = androidx.compose.ui.graphics.Color(0xFF9E3A38)); if (day.keterangan.isNotBlank()) Text(day.keterangan, color = Navy); if (day.outTime == null) Text("Belum ada absen pulang", color = Muted, style = MaterialTheme.typography.bodySmall) }; Text("${day.inTime ?: "—"} → ${day.outTime ?: "—"}", color = Ink) }
                     } }
                     }
                     if (jenisRiwayat == 1) {
