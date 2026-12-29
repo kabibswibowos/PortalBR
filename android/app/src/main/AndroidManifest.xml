@@ -86,12 +86,12 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
-        <activity android:name="io.appwrite.views.CallbackActivity" android:exported="true">
+        <activity android:name=".OAuthCallbackActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="true">
         <intent-filter>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.DEFAULT" />
             <category android:name="android.intent.category.BROWSABLE" />
-            <data android:scheme="appwrite-callback-6b28d1ee00115d5b8027" />
+            <data android:scheme="appwrite-callback-6b28d1ee00115d5b8027" android:host="br" />
         </intent-filter>
     </activity>
     </application>

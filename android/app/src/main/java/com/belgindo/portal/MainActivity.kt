@@ -295,6 +295,7 @@ private fun AppRoot(activity: Activity) {
         busy = true
         try {
             Repo.googleSignIn(activity as androidx.activity.ComponentActivity)
+            while (refreshing) delay(100)
             refresh()
         } catch (e: Exception) { notice = "Login Google gagal: ${e.message}" }
         busy = false

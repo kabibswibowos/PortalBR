@@ -12,8 +12,8 @@ android {
         applicationId = "com.belgindo.portal"
         minSdk = 26
         targetSdk = 35
-        versionCode = 55
-        versionName = "1.4.45"
+        versionCode = 56
+        versionName = "1.4.46"
         fun buildConfigString(name: String, fallback: String = ""): String {
             // Env var (GitHub secret) menang; jika kosong, pakai nilai bawaan dari google-services.json
             val value = System.getenv(name).orEmpty().ifBlank { fallback }
@@ -76,6 +76,7 @@ dependencies {
 
     // Appwrite
     implementation("io.appwrite:sdk-for-android:11.4.0")
+    implementation("androidx.browser:browser:1.8.0")
 
     // Google Credentials
     implementation("androidx.credentials:credentials:1.5.0")
