@@ -5,23 +5,25 @@ plugins {
 }
 
 android {
-    namespace = "com.portalbr"
+    namespace = "com.belgindo.portal"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.portalbr"
+        applicationId = "com.belgindo.portal"
         minSdk = 26
         targetSdk = 35
         versionCode = 55
         versionName = "1.4.45"
-        fun buildConfigString(name: String): String {
-            val value = System.getenv(name).orEmpty()
+        fun buildConfigString(name: String, fallback: String = ""): String {
+            // Env var (GitHub secret) menang; jika kosong, pakai nilai bawaan dari google-services.json
+            val value = System.getenv(name).orEmpty().ifBlank { fallback }
             return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         }
-        buildConfigField("String", "FCM_API_KEY", buildConfigString("BELGINDO_FCM_API_KEY"))
-        buildConfigField("String", "FCM_APP_ID", buildConfigString("BELGINDO_FCM_APP_ID"))
-        buildConfigField("String", "FCM_PROJECT_ID", buildConfigString("BELGINDO_FCM_PROJECT_ID"))
-        buildConfigField("String", "FCM_SENDER_ID", buildConfigString("BELGINDO_FCM_SENDER_ID"))
+        // Identitas Firebase untuk package com.belgindo.portal (project absensi-cc4d3)
+        buildConfigField("String", "FCM_API_KEY", buildConfigString("BELGINDO_FCM_API_KEY", "AIzaSyDUHZWUF4vLfe10YAToq0jU0p8n544vuik"))
+        buildConfigField("String", "FCM_APP_ID", buildConfigString("BELGINDO_FCM_APP_ID", "1:892028468317:android:4a90812509bb1a4d8461b4"))
+        buildConfigField("String", "FCM_PROJECT_ID", buildConfigString("BELGINDO_FCM_PROJECT_ID", "absensi-cc4d3"))
+        buildConfigField("String", "FCM_SENDER_ID", buildConfigString("BELGINDO_FCM_SENDER_ID", "892028468317"))
     }
 
     val ksFile = System.getenv("KEYSTORE_FILE")
